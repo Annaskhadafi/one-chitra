@@ -489,10 +489,10 @@ export function AccentureMasterVendorsView() {
     }
 
     // ==========================================
-    // VIEW 2: FORM EDIT / ADD VENDOR (Persis Slide 2 Accenture)
+    // VIEW 2: FORM EDIT / ADD VENDOR (75% Screen Width, Landscape Mode)
     // ==========================================
     return (
-        <div className="space-y-4 font-sans text-slate-800 dark:text-slate-200 max-w-5xl mx-auto">
+        <div className="space-y-4 font-sans text-slate-800 dark:text-slate-200 w-full max-w-[75vw] mx-auto">
             {/* Header with < Back button & Breadcrumb */}
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
                 <div className="flex items-center gap-3">
@@ -615,112 +615,115 @@ export function AccentureMasterVendorsView() {
                     </div>
                 </div>
 
-                {/* Section 1: Vendor Director Detail (Persis Slide 2) */}
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 space-y-3">
-                    <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-                        <UserCheck className="w-4 h-4 text-cyan-600" />
-                        <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200">Vendor Director Detail</h4>
-                    </div>
+                {/* Landscape 2-Column Grid: Director Detail & Sales PIC Detail Side-by-Side */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* Section 1: Vendor Director Detail */}
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 space-y-3">
+                        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                            <UserCheck className="w-4 h-4 text-cyan-600" />
+                            <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200">Vendor Director Detail</h4>
+                        </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                            <Label htmlFor="vDirName">Name *</Label>
-                            <Input
-                                id="vDirName"
-                                value={formData.directorName}
-                                onChange={(e) => setFormData({ ...formData, directorName: e.target.value })}
-                                placeholder="Enter director name"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                                <Label htmlFor="vDirName">Name *</Label>
+                                <Input
+                                    id="vDirName"
+                                    value={formData.directorName}
+                                    onChange={(e) => setFormData({ ...formData, directorName: e.target.value })}
+                                    placeholder="Enter director name"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label htmlFor="vDirPos">Position Name/Title *</Label>
+                                <Input
+                                    id="vDirPos"
+                                    value={formData.directorPosition}
+                                    onChange={(e) => setFormData({ ...formData, directorPosition: e.target.value })}
+                                    placeholder="Enter position title"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
                         </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="vDirPos">Position Name/Title *</Label>
-                            <Input
-                                id="vDirPos"
-                                value={formData.directorPosition}
-                                onChange={(e) => setFormData({ ...formData, directorPosition: e.target.value })}
-                                placeholder="Enter position title"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
-                        </div>
-                    </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                            <Label htmlFor="vDirEmail">Email Address *</Label>
-                            <Input
-                                id="vDirEmail"
-                                type="email"
-                                value={formData.directorEmail}
-                                onChange={(e) => setFormData({ ...formData, directorEmail: e.target.value })}
-                                placeholder="director@email.com"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
-                        </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="vDirPhone">Phone Number *</Label>
-                            <Input
-                                id="vDirPhone"
-                                value={formData.directorPhone}
-                                onChange={(e) => setFormData({ ...formData, directorPhone: e.target.value })}
-                                placeholder="Enter phone number"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
-                        </div>
-                    </div>
-                </div>
-
-                {/* Section 2: Vendor Sales PIC Detail (Persis Slide 2) */}
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 space-y-3">
-                    <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-                        <Building2 className="w-4 h-4 text-cyan-600" />
-                        <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200">Vendor Sales PIC Detail</h4>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                            <Label htmlFor="vPicName">Name *</Label>
-                            <Input
-                                id="vPicName"
-                                value={formData.salesPicName}
-                                onChange={(e) => setFormData({ ...formData, salesPicName: e.target.value })}
-                                placeholder="Enter contact person name"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
-                        </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="vPicPos">Position Name/Title *</Label>
-                            <Input
-                                id="vPicPos"
-                                value={formData.salesPicPosition}
-                                onChange={(e) => setFormData({ ...formData, salesPicPosition: e.target.value })}
-                                placeholder="Enter position title"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                                <Label htmlFor="vDirEmail">Email Address *</Label>
+                                <Input
+                                    id="vDirEmail"
+                                    type="email"
+                                    value={formData.directorEmail}
+                                    onChange={(e) => setFormData({ ...formData, directorEmail: e.target.value })}
+                                    placeholder="director@email.com"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label htmlFor="vDirPhone">Phone Number *</Label>
+                                <Input
+                                    id="vDirPhone"
+                                    value={formData.directorPhone}
+                                    onChange={(e) => setFormData({ ...formData, directorPhone: e.target.value })}
+                                    placeholder="Enter phone number"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                            <Label htmlFor="vPicEmail">Email Address *</Label>
-                            <Input
-                                id="vPicEmail"
-                                type="email"
-                                value={formData.salesPicEmail}
-                                onChange={(e) => setFormData({ ...formData, salesPicEmail: e.target.value })}
-                                placeholder="sales@email.com"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
+                    {/* Section 2: Vendor Sales PIC Detail */}
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 space-y-3">
+                        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                            <Building2 className="w-4 h-4 text-cyan-600" />
+                            <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200">Vendor Sales PIC Detail</h4>
                         </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="vPicPhone">Phone Number *</Label>
-                            <Input
-                                id="vPicPhone"
-                                value={formData.salesPicPhone}
-                                onChange={(e) => setFormData({ ...formData, salesPicPhone: e.target.value })}
-                                placeholder="Enter phone number"
-                                className="text-xs h-8 bg-white dark:bg-slate-800"
-                            />
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                                <Label htmlFor="vPicName">Name *</Label>
+                                <Input
+                                    id="vPicName"
+                                    value={formData.salesPicName}
+                                    onChange={(e) => setFormData({ ...formData, salesPicName: e.target.value })}
+                                    placeholder="Enter contact person name"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label htmlFor="vPicPos">Position Name/Title *</Label>
+                                <Input
+                                    id="vPicPos"
+                                    value={formData.salesPicPosition}
+                                    onChange={(e) => setFormData({ ...formData, salesPicPosition: e.target.value })}
+                                    placeholder="Enter position title"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                                <Label htmlFor="vPicEmail">Email Address *</Label>
+                                <Input
+                                    id="vPicEmail"
+                                    type="email"
+                                    value={formData.salesPicEmail}
+                                    onChange={(e) => setFormData({ ...formData, salesPicEmail: e.target.value })}
+                                    placeholder="sales@email.com"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label htmlFor="vPicPhone">Phone Number *</Label>
+                                <Input
+                                    id="vPicPhone"
+                                    value={formData.salesPicPhone}
+                                    onChange={(e) => setFormData({ ...formData, salesPicPhone: e.target.value })}
+                                    placeholder="Enter phone number"
+                                    className="text-xs h-8 bg-white dark:bg-slate-800"
+                                />
+                            </div>
                         </div>
                     </div>
                 </div>

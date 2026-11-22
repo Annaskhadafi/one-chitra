@@ -85,6 +85,7 @@ export function AccentureExecutiveDashboard({
 }: ExecutiveDashboardProps) {
     // Search & Sort state
     const [searchTerm, setSearchTerm] = useState("")
+    const [statusFilter, setStatusFilter] = useState<"active" | "all" | "paid">("active")
     const [sortField, setSortField] = useState<"invoiceDate" | "invoiceNumber" | "paymentDueDate" | "grandTotal">("invoiceDate")
     const [sortAsc, setSortAsc] = useState(false)
     const [currentPage, setCurrentPage] = useState(1)
@@ -95,7 +96,7 @@ export function AccentureExecutiveDashboard({
     // Reset pagination to page 1 whenever search or sort changes
     useEffect(() => {
         setCurrentPage(1)
-    }, [searchTerm, sortField, sortAsc])
+    }, [searchTerm, statusFilter, sortField, sortAsc])
 
     useEffect(() => {
         const updateClock = () => {
@@ -118,11 +119,22 @@ export function AccentureExecutiveDashboard({
         return () => clearInterval(timer)
     }, [])
 
+    // Filter invoice aktif (non-paid dan non-rejected)
+    const activeInvoices = useMemo(() => {
+        return (invoices || []).filter(
+            (inv) =>
+                inv.status !== "paid" &&
+                inv.status !== "rejected_admin" &&
+                inv.status !== "rejected_finance" &&
+                inv.status !== "rejected_manager"
+        )
+    }, [invoices])
+
     // Real or Default KPI Metrics
-    const totalInvoiceCount = invoices.length > 0 ? invoices.length : 622
-    const totalInvoiceValue = invoices.length > 0 
-        ? invoices.reduce((acc, inv) => acc + (Number(inv.grandTotal) || Number(inv.netPayable) || 0), 0)
-        : 10450928
+    const totalInvoiceCount = activeInvoices.length > 0 ? activeInvoices.length : (stats?.summary?.totalActive ?? 0)
+    const totalInvoiceValue = activeInvoices.length > 0 
+        ? activeInvoices.reduce((acc, inv) => acc + (Number(inv.grandTotal) || Number(inv.netPayable) || 0), 0)
+        : (stats?.summary?.totalAmountActive ?? 0)
 
     const countSubmitted = stats?.summary?.countSubmitted ?? 12
     const countVerifiedAdmin = stats?.summary?.countVerifiedAdmin ?? 8
@@ -132,7 +144,8 @@ export function AccentureExecutiveDashboard({
     // Top 5 Vendors Calculation
     const topVendors = useMemo(() => {
         const vendorMap: { [name: string]: number } = {}
-        invoices.forEach((inv) => {
+        const pool = activeInvoices.length > 0 ? activeInvoices : invoices
+        pool.forEach((inv) => {
             const name = inv.tenant?.name || inv.vendorName || "Mitra Vendor"
             const amt = Number(inv.grandTotal) || Number(inv.netPayable) || 0
             vendorMap[name] = (vendorMap[name] || 0) + amt
@@ -159,14 +172,14 @@ export function AccentureExecutiveDashboard({
             { name: "PT. Lindra Harta Wijaya", amount: 825750000, pct: 55 },
             { name: "CV. Delta Jaya Utama", amount: 776300000, pct: 48 },
         ]
-    }, [invoices])
+    }, [activeInvoices, invoices])
 
     // Top 20 PO & Invoice Terbesar Bulan Ini
     const [top20Tab, setTop20Tab] = useState<"invoices" | "pos">("invoices")
     const [top20Period, setTop20Period] = useState<"this_month" | "all_time">("this_month")
 
     const top20Invoices = useMemo(() => {
-        let pool = invoices && invoices.length > 0 ? [...invoices] : []
+        let pool = activeInvoices.length > 0 ? [...activeInvoices] : (invoices && invoices.length > 0 ? [...invoices] : [])
         if (pool.length === 0) return []
 
         if (top20Period === "this_month") {
@@ -191,10 +204,10 @@ export function AccentureExecutiveDashboard({
                 return amtB - amtA
             })
             .slice(0, 20)
-    }, [invoices, top20Period])
+    }, [activeInvoices, invoices, top20Period])
 
     const top20Pos = useMemo(() => {
-        let pool = invoices && invoices.length > 0 ? [...invoices] : []
+        let pool = activeInvoices.length > 0 ? [...activeInvoices] : (invoices && invoices.length > 0 ? [...invoices] : [])
         if (pool.length === 0) return []
 
         if (top20Period === "this_month") {
@@ -248,11 +261,23 @@ export function AccentureExecutiveDashboard({
         return Object.values(poMap)
             .sort((a, b) => b.totalAmount - a.totalAmount)
             .slice(0, 20)
-    }, [invoices, top20Period])
+    }, [activeInvoices, invoices, top20Period])
 
     // Filtered Invoices for Table (Sorted by Latest Date by default)
     const allFilteredInvoices = useMemo(() => {
         let list = invoices && invoices.length > 0 ? [...invoices] : []
+
+        if (statusFilter === "active") {
+            list = list.filter(
+                (inv) =>
+                    inv.status !== "paid" &&
+                    inv.status !== "rejected_admin" &&
+                    inv.status !== "rejected_finance" &&
+                    inv.status !== "rejected_manager"
+            )
+        } else if (statusFilter === "paid") {
+            list = list.filter((inv) => inv.status === "paid")
+        }
 
         if (searchTerm.trim()) {
             const q = searchTerm.toLowerCase()
@@ -538,7 +563,7 @@ export function AccentureExecutiveDashboard({
 
             {/* 3. ROW 1: 4 KPI CARDS (Pastel Gradient with Watermark) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* CARD 1: Total Invoice */}
+                {/* CARD 1: Total Invoice Aktif */}
                 <div className="relative overflow-hidden p-4 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50/60 dark:from-blue-950/20 dark:to-indigo-950/30 border border-blue-100/90 dark:border-blue-900/50 shadow-2xs">
                     <div className="relative z-10 flex items-center gap-3.5">
                         <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
@@ -546,18 +571,18 @@ export function AccentureExecutiveDashboard({
                         </div>
                         <div className="space-y-0.5">
                             <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 block">
-                                Total Invoice
+                                Total Invoice Aktif
                             </span>
                             <div className="flex items-center gap-2">
                                 <span className="text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight leading-none">
                                     {totalInvoiceCount}
                                 </span>
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded">
-                                    ▲ +12%
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 bg-blue-100 text-blue-700 text-[10px] font-bold rounded">
+                                    Aktif BPN
                                 </span>
                             </div>
                             <span className="text-[11px] text-slate-400 dark:text-slate-500 block">
-                                vs bulan lalu
+                                tagihan dalam proses
                             </span>
                         </div>
                     </div>
@@ -565,7 +590,7 @@ export function AccentureExecutiveDashboard({
                     <FileText className="absolute -right-3 -bottom-3 w-24 h-24 text-blue-600/10 dark:text-blue-400/5 pointer-events-none" />
                 </div>
 
-                {/* CARD 2: Total Nilai Invoice */}
+                {/* CARD 2: Total Nilai Invoice Aktif */}
                 <div className="relative overflow-hidden p-4 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50/60 dark:from-emerald-950/20 dark:to-teal-950/30 border border-emerald-100/90 dark:border-emerald-900/50 shadow-2xs">
                     <div className="relative z-10 flex items-center gap-3.5">
                         <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
@@ -573,14 +598,14 @@ export function AccentureExecutiveDashboard({
                         </div>
                         <div className="space-y-0.5">
                             <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 block">
-                                Total Nilai Invoice
+                                Total Nilai Invoice Aktif
                             </span>
                             <div className="flex items-center gap-2">
                                 <span className="text-xl md:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight leading-none">
                                     {formatCurrency(totalInvoiceValue)}
                                 </span>
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded">
-                                    ▲ +8%
+                                    BPN Valid
                                 </span>
                             </div>
                             <span className="text-[11px] text-slate-400 dark:text-slate-500 block">
@@ -1429,9 +1454,20 @@ export function AccentureExecutiveDashboard({
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* Status Filter Dropdown */}
+                        <select
+                            value={statusFilter}
+                            onChange={(e) => setStatusFilter(e.target.value as any)}
+                            className="text-xs border rounded-xl px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium focus:outline-none h-8"
+                        >
+                            <option value="active">Invoice Aktif ({activeInvoices.length})</option>
+                            <option value="paid">Sudah Dibayar (Paid)</option>
+                            <option value="all">Semua Status ({invoices.length})</option>
+                        </select>
+
                         {/* Search Input */}
-                        <div className="relative w-64">
+                        <div className="relative w-56 sm:w-64">
                             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                             <Input
                                 placeholder="Cari No. Invoice / Vendor / PO..."
