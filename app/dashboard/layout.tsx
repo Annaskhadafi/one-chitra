@@ -353,6 +353,11 @@ export default async function DashboardLayout({
     if (resource === "system-blueprint" || url === "/dashboard/blueprint") {
       return true
     }
+    if (url === "/dashboard/vendor-invoices" || resource === "vendor-invoices") {
+      if (roleLower === "finance" || roleLower === "manager") {
+        return true
+      }
+    }
     if (!resource) {
       return true
     }

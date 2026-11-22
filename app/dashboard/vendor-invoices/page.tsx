@@ -1,4 +1,6 @@
 import { Suspense } from "react"
+import { headers } from "next/headers"
+import { auth } from "@/lib/auth"
 import {
     getAllVendorTenantsAction,
     getSapVendorMasterListAction,
@@ -16,6 +18,14 @@ export const metadata = {
 }
 
 export default async function VendorInvoicesDashboardPage() {
+    const reqHeaders = await headers()
+    const session = await auth.api.getSession({
+        headers: reqHeaders,
+    }).catch(() => null)
+
+    const currentUserRole = session?.user?.role || "staff"
+    const currentUserName = session?.user?.name || ""
+
     const [stats, invoices, tenants, sapVendors, contracts] = await Promise.all([
         getVendorInvoiceDashboardStats(),
         getVendorInvoicesAction({ limit: 5000 }),
@@ -40,6 +50,8 @@ export default async function VendorInvoicesDashboardPage() {
                     initialTenants={tenants}
                     initialSapVendors={sapVendors}
                     initialContracts={contracts}
+                    currentUserRole={currentUserRole}
+                    currentUserName={currentUserName}
                 />
             </Suspense>
         </div>

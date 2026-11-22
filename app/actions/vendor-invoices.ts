@@ -22,7 +22,17 @@ import {
     getDueDateUrgency,
     isPoOwnedByVendor,
 } from "@/lib/vendor-invoice-calculator"
-import { execute3WayMatching, parseInvoiceOcrText } from "@/lib/vendor-invoice-ocr-matcher"
+import {
+    classifyDocumentsFromText,
+    execute3WayMatching,
+    parseInvoiceOcrText,
+} from "@/lib/vendor-invoice-ocr-matcher"
+import {
+    createManagedUploadFilename,
+    readManagedUpload,
+    saveManagedUpload,
+} from "@/lib/upload-storage"
+import { extractPdfViaInspector } from "@/lib/vision-pdf-inspector"
 import { validateDjpTaxQr, formatNpwp16 } from "@/lib/tax-djp-validator"
 import {
     generateBcaKlikBcaCsv,
@@ -42,6 +52,12 @@ import {
 import { auth } from "@/lib/auth"
 import { headers } from "next/headers"
 import { checkPermission } from "@/lib/rbac"
+import {
+    normalizeVendorInvoiceRole,
+    canAccessAdminFeatures,
+    canAccessFinanceFeatures,
+    canAccessManagerFeatures,
+} from "@/lib/vendor-invoice-roles"
 import { and, asc, desc, eq, ilike, inArray, not, or, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import bcrypt from "bcryptjs"
@@ -56,7 +72,14 @@ async function getActiveUser() {
         const session = await auth.api.getSession({
             headers: reqHeaders,
         })
-        if (session?.user) return session.user
+        if (session?.user?.id) {
+            // Ambil data user lengkap dari database untuk memastikan role akurat
+            const dbUser = await db.query.user.findFirst({
+                where: (u, { eq }) => eq(u.id, session.user.id),
+            })
+            if (dbUser) return dbUser
+            return session.user
+        }
     } catch (e) {
         console.error("[vendor-invoices] getActiveUser failed:", e)
     }
@@ -587,6 +610,7 @@ export async function getVendorInvoiceDashboardStats() {
     const curMonth = now.getMonth()
 
     let totalActive = 0
+    let totalAmountActive = 0
     let countSubmitted = 0
     let countVerifiedAdmin = 0
     let countValidatedFinance = 0
@@ -613,22 +637,27 @@ export async function getVendorInvoiceDashboardStats() {
             case "submitted":
                 countSubmitted++
                 totalActive++
+                totalAmountActive += amount
                 break
             case "on_hold":
                 countOnHold++
                 totalActive++
+                totalAmountActive += amount
                 break
             case "verified_admin":
                 countVerifiedAdmin++
                 totalActive++
+                totalAmountActive += amount
                 break
             case "validated_finance":
                 countValidatedFinance++
                 totalActive++
+                totalAmountActive += amount
                 break
             case "approved_manager":
                 countApprovedManager++
                 totalActive++
+                totalAmountActive += amount
                 totalAmountApproved += amount
                 break
             case "paid":
@@ -687,6 +716,7 @@ export async function getVendorInvoiceDashboardStats() {
     return {
         summary: {
             totalActive,
+            totalAmountActive,
             countSubmitted,
             countOnHold,
             countVerifiedAdmin,
@@ -878,6 +908,15 @@ export async function inviteVendorAction(data: {
     postalCode?: string
 }) {
     const currentUser = await getActiveUser()
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Fitur mengundang vendor baru hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
     const cleanEmail = data.email.trim().toLowerCase()
 
     // Cek apakah email sudah terdaftar
@@ -1398,6 +1437,14 @@ export async function submitInvoiceByAdminAction(data: {
         return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
     }
 
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: `Akses Ditolak: Entry invoice on-behalf vendor hanya dapat dilakukan oleh Admin Procurement.`
+        }
+    }
+
     try {
         await checkPermission("vendor-invoices", "create")
     } catch {
@@ -1641,7 +1688,15 @@ export async function verifyAdminChecklistAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: `Akses Ditolak: Fitur Checklist Admin Gate hanya dapat diakses oleh Admin Procurement. Akun Anda (${currentUser.name} - ${currentUser.role || 'Staff'}) tidak memiliki izin.`
+        }
+    }
 
     const invoice = await getVendorInvoiceByIdAction(data.invoiceId)
     if (!invoice) return { success: false, error: "Invoice tidak ditemukan." }
@@ -1775,7 +1830,15 @@ export async function recheckAdminChecklistAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessFinanceFeatures(userRole)) {
+        return {
+            success: false,
+            error: `Akses Ditolak: Re-check hasil validasi admin hanya dapat dilakukan oleh Finance. Akun Anda (${currentUser.name} - ${currentUser.role || 'Staff'}) tidak memiliki izin.`
+        }
+    }
 
     const invoice = await getVendorInvoiceByIdAction(data.invoiceId)
     if (!invoice) return { success: false, error: "Invoice tidak ditemukan." }
@@ -1816,7 +1879,15 @@ export async function validateFinanceInvoiceAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessFinanceFeatures(userRole)) {
+        return {
+            success: false,
+            error: `Akses Ditolak: Validasi Pajak & Jadwal Bayar hanya dapat dilakukan oleh Finance. Akun Anda (${currentUser.name} - ${currentUser.role || 'Staff'}) tidak memiliki izin.`
+        }
+    }
 
     const invoice = await getVendorInvoiceByIdAction(data.invoiceId)
     if (!invoice) return { success: false, error: "Invoice tidak ditemukan." }
@@ -1913,7 +1984,15 @@ export async function approveManagerInvoiceAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessManagerFeatures(userRole)) {
+        return {
+            success: false,
+            error: `Akses Ditolak: Otorisasi & Persetujuan Pembayaran hanya dapat dilakukan oleh Manager. Akun Anda (${currentUser.name} - ${currentUser.role || 'Staff'}) tidak memiliki izin.`
+        }
+    }
 
     const invoice = await getVendorInvoiceByIdAction(data.invoiceId)
     if (!invoice) return { success: false, error: "Invoice tidak ditemukan." }
@@ -2001,7 +2080,15 @@ export async function createPaymentBatchCheckoutAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessFinanceFeatures(userRole)) {
+        return {
+            success: false,
+            error: `Akses Ditolak: Eksekusi Batch Payment Checkout hanya dapat dilakukan oleh Finance. Akun Anda (${currentUser.name} - ${currentUser.role || 'Staff'}) tidak memiliki izin.`
+        }
+    }
 
     if (!data.invoiceIds || data.invoiceIds.length === 0) {
         return { success: false, error: "Pilih setidaknya 1 invoice untuk di-checkout." }
@@ -2230,6 +2317,14 @@ export async function createAccentureMasterVendorAction(data: {
     const currentUser = await getActiveUser()
     if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
 
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pengelolaan Master Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
+
     const cleanName = data.vendorName?.trim()
     if (!cleanName) return { success: false, error: "Nama vendor wajib diisi." }
 
@@ -2341,6 +2436,14 @@ export async function updateAccentureMasterVendorAction(
     const currentUser = await getActiveUser()
     if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
 
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pengelolaan Master Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
+
     const [existing] = await db
         .select()
         .from(sapVendorMaster)
@@ -2415,6 +2518,14 @@ export async function updateAccentureMasterVendorAction(
 export async function deleteAccentureMasterVendorAction(id: number) {
     const currentUser = await getActiveUser()
     if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pengelolaan Master Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     const [existing] = await db
         .select()
@@ -2497,7 +2608,15 @@ export async function createMasterVendorAction(data: {
     status?: "active" | "pending_invitation" | "suspended"
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     const cleanName = data.name.trim()
     if (!cleanName) return { success: false, error: "Nama vendor wajib diisi." }
@@ -2558,7 +2677,15 @@ export async function updateMasterVendorAction(
     }
 ) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     const [updated] = await db
         .update(vendorTenants)
@@ -2587,7 +2714,15 @@ export async function updateMasterVendorAction(
 
 export async function deleteMasterVendorAction(id: string) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     await db
         .update(vendorTenants)
@@ -2711,7 +2846,15 @@ export async function createVendorContractAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     if (!data.contractNumber?.trim()) {
         return { success: false, error: "Nomor Kontrak wajib diisi." }
@@ -2970,71 +3113,263 @@ export async function changeVendorPasswordAction(data: {
 }
 
 /**
- * 24. P2P OCR & Automated 3-Way Matching Trigger Action
+ * 24. P2P OCR & Automated 3-Way Matching Trigger Action (Engine Terupdate One Chitra)
  */
-export async function triggerInvoiceOcrMatchingAction(invoiceId: string) {
+export async function scanAndMatchVendorInvoiceAction(invoiceId: string) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     const invoice = await getVendorInvoiceByIdAction(invoiceId)
     if (!invoice) return { success: false, error: "Invoice tidak ditemukan." }
 
-    if (!invoice.poNumber || invoice.referenceType === "CONTRACT") {
-        return {
-            success: false,
-            error: "3-Way Matching otomatis saat ini berlaku untuk invoice berbasis Purchase Order (PO).",
-        }
-    }
-
     try {
-        const poData = await lookupSapPoForVendorAction(invoice.poNumber, invoice.tenantId)
-        if (!poData.found) {
-            return {
-                success: false,
-                error: `Data PO SAP ${invoice.poNumber} tidak ditemukan di database.`,
+        let extractedData: any = {}
+        let detectedDocs: any = {
+            hasPo: Boolean(invoice.poFileUrl),
+            hasDeliveryOrder: Boolean(invoice.deliveryReceiptFileUrl),
+            hasGrSlip: Boolean(invoice.grSlipFileUrl),
+            hasInvoice: Boolean(invoice.invoiceFileUrl),
+            hasTaxInvoice: Boolean(invoice.taxInvoiceFileUrl),
+            details: {},
+        }
+
+        // 1. Ekstraksi OCR dari dokumen fisik utama (invoiceFileUrl) jika ada
+        if (invoice.invoiceFileUrl) {
+            try {
+                const uploadResult = await readManagedUpload(invoice.invoiceFileUrl)
+                if (uploadResult && uploadResult.buffer && uploadResult.buffer.length > 0) {
+                    const isPdf = uploadResult.filename.toLowerCase().endsWith(".pdf") || uploadResult.contentType.includes("pdf")
+                    let rawText = ""
+
+                    if (isPdf) {
+                        try {
+                            const inspectorRes = await extractPdfViaInspector(uploadResult.buffer, uploadResult.filename, {
+                                auto_ocr: true,
+                                pages: "1,2,3,4,5",
+                                timeoutMs: 15000,
+                            })
+                            rawText = inspectorRes.data?.markdown || ""
+                        } catch (inspectorErr) {
+                            console.warn("PDF Inspector extraction timed out or failed, using heuristic text parse:", inspectorErr)
+                        }
+                    }
+
+                    if (rawText) {
+                        detectedDocs = classifyDocumentsFromText(rawText)
+                        extractedData = await parseInvoiceOcrText(rawText)
+                    }
+                }
+            } catch (readErr) {
+                console.warn("Failed to read managed upload for invoice OCR:", readErr)
             }
         }
 
+        // 2. Lookup PO SAP
+        let poNetValue = Number(invoice.subtotal) || 0
+        let poStatus = invoice.poStatus || "open"
+        let poItemsDetail: any[] = []
+
+        if (invoice.poNumber && invoice.referenceType !== "CONTRACT") {
+            const poData = await lookupSapPoForVendorAction(invoice.poNumber, invoice.tenantId)
+            if (poData.found) {
+                poNetValue = poData.netValue || poNetValue
+                poStatus = poData.poStatus || poStatus
+                poItemsDetail = poData.items || []
+            }
+        }
+
+        // 3. Auto-Mapping Dokumen dalam Bundel:
+        // Jika dokumen DO/BAST, GR Slip, atau Faktur Pajak terdeteksi di dalam bundel berkas invoice,
+        // petakan link-nya agar slot tidak kosong ("Tidak terlampir").
+        const docUpdates: Record<string, any> = {}
+        let effectiveDeliveryUrl = invoice.deliveryReceiptFileUrl
+        let effectiveGrUrl = invoice.grSlipFileUrl
+        let effectiveTaxUrl = invoice.taxInvoiceFileUrl
+        let effectivePoUrl = invoice.poFileUrl
+
+        if (!effectiveDeliveryUrl && detectedDocs.hasDeliveryOrder && invoice.invoiceFileUrl) {
+            effectiveDeliveryUrl = invoice.invoiceFileUrl
+            docUpdates.deliveryReceiptFileUrl = invoice.invoiceFileUrl
+        }
+        if (!effectiveGrUrl && detectedDocs.hasGrSlip && invoice.invoiceFileUrl) {
+            effectiveGrUrl = invoice.invoiceFileUrl
+            docUpdates.grSlipFileUrl = invoice.invoiceFileUrl
+        }
+        if (!effectiveTaxUrl && detectedDocs.hasTaxInvoice && invoice.invoiceFileUrl) {
+            effectiveTaxUrl = invoice.invoiceFileUrl
+            docUpdates.taxInvoiceFileUrl = invoice.invoiceFileUrl
+        }
+        if (!effectivePoUrl && detectedDocs.hasPo && invoice.invoiceFileUrl) {
+            effectivePoUrl = invoice.invoiceFileUrl
+            docUpdates.poFileUrl = invoice.invoiceFileUrl
+        }
+
+        // 4. Jalankan Comprehensive 3-Way Matching Engine
         const matchResult = execute3WayMatching({
             invoice: {
                 invoiceNumber: invoice.invoiceNumber,
                 subtotal: Number(invoice.subtotal) || 0,
                 grandTotal: Number(invoice.grandTotal) || 0,
                 poNumber: invoice.poNumber,
+                bankName: extractedData.bankName,
+                bankAccountNo: extractedData.bankAccountNo,
+                items: extractedData.items || [],
             },
             poReference: {
                 poNumber: invoice.poNumber,
-                netValue: poData.netValue || 0,
-                status: poData.poStatus,
+                netValue: poNetValue,
+                itemsDetail: poItemsDetail,
+                status: poStatus,
             },
+            vendor: {
+                name: invoice.tenant?.name || "Vendor",
+                isPkp: invoice.tenant?.isPkp ?? true,
+                bankName: invoice.tenant?.bankName,
+                bankAccountNo: invoice.tenant?.bankAccountNo,
+            },
+            attachments: {
+                hasPoFile: Boolean(effectivePoUrl),
+                hasDeliveryReceiptFile: Boolean(effectiveDeliveryUrl),
+                hasGrSlipFile: Boolean(effectiveGrUrl),
+                hasInvoiceFile: Boolean(invoice.invoiceFileUrl),
+                hasTaxInvoiceFile: Boolean(effectiveTaxUrl),
+            },
+            detectedDocs,
         })
 
+        // 5. Simpan Hasil ke Database & Otomatis Isi Checklist
         await db
             .update(vendorInvoices)
             .set({
+                ...docUpdates,
                 threeWayMatchResult: matchResult,
+                ocrExtractedData: extractedData,
                 ocrStatus: matchResult.matchStatus,
+                // Otomatis isi checklist dari AI agar Admin tinggal re-check:
+                checklistDocValid: matchResult.suggestedChecklists.checklistDocValid,
                 checklistPoValid: matchResult.suggestedChecklists.checklistPoValid,
                 checklistCalcValid: matchResult.suggestedChecklists.checklistCalcValid,
+                checklistBankValid: matchResult.suggestedChecklists.checklistBankValid,
+                checklistTaxValid: matchResult.suggestedChecklists.checklistTaxValid,
                 updatedAt: new Date(),
             })
             .where(eq(vendorInvoices.id, invoiceId))
 
+        // 6. Catat Log Audit
         await db.insert(vendorInvoiceLogs).values({
             invoiceId,
-            action: "ocr_3way_matched",
+            action: "ai_3way_matching_executed",
             actorId: currentUser.id,
             actorName: currentUser.name || "AI OCR Engine",
             actorRole: "system",
-            notes: `3-Way Match dieksekusi: Status ${matchResult.matchStatus.toUpperCase()}. ${matchResult.summaryMessage}`,
+            notes: `AI 3-Way Matching & OCR Mapping dieksekusi: Status ${matchResult.matchStatus.toUpperCase()} (Confidence: ${matchResult.confidenceScore}%). ${matchResult.summaryMessage}`,
             metadata: matchResult as any,
         })
 
         revalidatePath("/dashboard/vendor-invoices")
-        return { success: true, matchResult }
+
+        const updatedInvoice = await getVendorInvoiceByIdAction(invoiceId)
+        return { success: true, matchResult, invoice: updatedInvoice }
     } catch (err: any) {
-        console.error("Gagal menjalankan 3-Way Matching:", err)
-        return { success: false, error: err.message || "Gagal memproses 3-Way Matching." }
+        console.error("Gagal menjalankan AI 3-Way Matching:", err)
+        return { success: false, error: err.message || "Gagal memproses AI 3-Way Matching." }
+    }
+}
+
+export async function triggerInvoiceOcrMatchingAction(invoiceId: string) {
+    return scanAndMatchVendorInvoiceAction(invoiceId)
+}
+
+/**
+ * 24.b Upload langsung dokumen ke slot referensi (PO, DO/BAST, GR Slip, Invoice, Faktur Pajak)
+ */
+export async function uploadAndAssignInvoiceDocumentAction(formData: FormData) {
+    const currentUser = await getActiveUser()
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
+
+    const invoiceId = formData.get("invoiceId") as string
+    const slot = formData.get("slot") as string // "po" | "do" | "gr" | "invoice" | "tax"
+    const file = formData.get("file") as File
+
+    if (!invoiceId || !slot || !file) {
+        return { success: false, error: "Data unggahan tidak lengkap." }
+    }
+
+    try {
+        const bytes = await file.arrayBuffer()
+        const buffer = Buffer.from(bytes)
+        const filename = createManagedUploadFilename(file.name)
+        const savedUpload = await saveManagedUpload({
+            filename,
+            buffer,
+            contentType: file.type,
+        })
+
+        const updates: Record<string, any> = { updatedAt: new Date() }
+        let slotName = ""
+        switch (slot) {
+            case "po":
+                updates.poFileUrl = savedUpload.url
+                slotName = "PO / Kontrak"
+                break
+            case "do":
+                updates.deliveryReceiptFileUrl = savedUpload.url
+                slotName = "DO / BAST / Surat Jalan"
+                break
+            case "gr":
+                updates.grSlipFileUrl = savedUpload.url
+                slotName = "GR Slip (Goods Receipt)"
+                break
+            case "invoice":
+                updates.invoiceFileUrl = savedUpload.url
+                slotName = "Invoice Fisik"
+                break
+            case "tax":
+                updates.taxInvoiceFileUrl = savedUpload.url
+                slotName = "Faktur Pajak e-Faktur"
+                break
+        }
+
+        await db.update(vendorInvoices).set(updates).where(eq(vendorInvoices.id, invoiceId))
+
+        await db.insert(vendorInvoiceLogs).values({
+            invoiceId,
+            action: "document_slot_uploaded",
+            actorId: currentUser.id,
+            actorName: currentUser.name || "Admin",
+            actorRole: "admin",
+            notes: `Berkas ${slotName} diunggah langsung ke slot dokumen oleh ${currentUser.name}.`,
+        })
+
+        // Otomatis picu AI 3-Way Matching setelah upload
+        const matchRes = await scanAndMatchVendorInvoiceAction(invoiceId)
+
+        revalidatePath("/dashboard/vendor-invoices")
+        return {
+            success: true,
+            url: savedUpload.url,
+            matchResult: matchRes.success ? matchRes.matchResult : null,
+            invoice: matchRes.success ? matchRes.invoice : null,
+        }
+    } catch (err: any) {
+        console.error("Gagal mengunggah dokumen slot:", err)
+        return { success: false, error: err.message || "Gagal mengunggah dokumen." }
     }
 }
 
@@ -3047,7 +3382,15 @@ export async function setInvoiceOnHoldAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     if (!data.reason?.trim()) {
         return { success: false, error: "Alasan penahanan (on-hold) wajib diisi." }
@@ -3090,7 +3433,15 @@ export async function resolveInvoiceDisputeAction(data: {
     notes?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: `Akses Ditolak: Fitur Klarifikasi & Penyelesaian Sengketa (On-Hold) hanya dapat diakses oleh Admin Procurement. Akun Anda (${currentUser.name} - ${currentUser.role || 'Staff'}) tidak memiliki izin.`
+        }
+    }
 
     const invoice = await getVendorInvoiceByIdAction(data.invoiceId)
     if (!invoice) return { success: false, error: "Invoice tidak ditemukan." }
@@ -3126,7 +3477,15 @@ export async function validateDjpTaxInvoiceAction(data: {
     qrUrl: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     if (!data.qrUrl?.trim()) {
         return { success: false, error: "Link QR Code Faktur Pajak wajib diisi." }
@@ -3176,7 +3535,15 @@ export async function exportBankBatchDisbursementAction(data: {
     batchCode?: string
 }) {
     const currentUser = await getActiveUser()
-    if (!currentUser) return { success: false, error: "Unauthorized" }
+    if (!currentUser) return { success: false, error: "Unauthorized. Silakan login terlebih dahulu." }
+
+    const userRole = normalizeVendorInvoiceRole(currentUser.role)
+    if (!canAccessAdminFeatures(userRole)) {
+        return {
+            success: false,
+            error: "Akses Ditolak: Pembuatan Kontrak Vendor hanya dapat dilakukan oleh Admin Procurement."
+        }
+    }
 
     if (!data.invoiceIds || data.invoiceIds.length === 0) {
         return { success: false, error: "Pilih minimal 1 invoice untuk di-export." }

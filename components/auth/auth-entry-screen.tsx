@@ -140,7 +140,7 @@ export function AuthEntryScreen() {
 
         try {
             const result = await signIn.email({
-                email,
+                email: email.trim(),
                 password,
             })
 

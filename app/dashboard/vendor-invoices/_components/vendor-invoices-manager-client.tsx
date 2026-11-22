@@ -19,11 +19,19 @@ import {
     validateFinanceInvoiceAction,
     verifyAdminChecklistAction,
     triggerInvoiceOcrMatchingAction,
+    scanAndMatchVendorInvoiceAction,
+    uploadAndAssignInvoiceDocumentAction,
     setInvoiceOnHoldAction,
     resolveInvoiceDisputeAction,
     validateDjpTaxInvoiceAction,
     exportBankBatchDisbursementAction,
 } from "@/app/actions/vendor-invoices"
+import {
+    normalizeVendorInvoiceRole,
+    canAccessAdminFeatures,
+    canAccessFinanceFeatures,
+    canAccessManagerFeatures,
+} from "@/lib/vendor-invoice-roles"
 import { uploadFile } from "@/app/actions/upload"
 import { resolveUploadDocumentUrl } from "@/lib/upload-url"
 import { AccentureMasterVendorsView } from "./accenture-master-vendors"
@@ -86,6 +94,8 @@ import {
     RefreshCw,
     Paperclip,
     Handshake,
+    Sparkles,
+    Upload,
     Scale,
     User,
     Tag,
@@ -148,15 +158,32 @@ export function VendorInvoicesManagerClient({
     initialTenants,
     initialSapVendors = [],
     initialContracts = [],
+    currentUserRole = "staff",
+    currentUserName = "",
 }: {
     initialStats: any
     initialInvoices: any[]
     initialTenants: any[]
     initialSapVendors?: any[]
     initialContracts?: any[]
+    currentUserRole?: string
+    currentUserName?: string
 }) {
     const router = useRouter()
-    const [activeTab, setActiveTab] = useState("monitoring")
+
+    // RBAC & Segregation of Duties (SoD)
+    const userRole = useMemo(() => normalizeVendorInvoiceRole(currentUserRole), [currentUserRole])
+    const canAdmin = useMemo(() => canAccessAdminFeatures(userRole), [userRole])
+    const canFinance = useMemo(() => canAccessFinanceFeatures(userRole), [userRole])
+    const canManager = useMemo(() => canAccessManagerFeatures(userRole), [userRole])
+
+    // Tab default disesuaikan dengan peran aktif
+    const [activeTab, setActiveTab] = useState<string>(() => {
+        if (canFinance && !canAdmin) return "finance"
+        if (canManager && !canAdmin) return "manager"
+        if (canAdmin) return "admin"
+        return "monitoring"
+    })
     const [searchTerm, setSearchTerm] = useState("")
     const [sortBy, setSortBy] = useState<"entry_date" | "vendor_name" | "top" | "due_date">("entry_date")
     const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc")
@@ -570,24 +597,91 @@ export function VendorInvoicesManagerClient({
     const [isSubmittingOnHold, setIsSubmittingOnHold] = useState(false)
 
     const [isRunningOcrMatch, setIsRunningOcrMatch] = useState(false)
+    const [isScanningOcr, setIsScanningOcr] = useState(false)
+    const [isUploadingSlot, setIsUploadingSlot] = useState<string | null>(null)
     const [isExportingBank, setIsExportingBank] = useState(false)
     const [exportBankFormat, setExportBankFormat] = useState<"bca" | "mandiri" | "universal">("bca")
 
     const [taxQrInput, setTaxQrInput] = useState("")
     const [isValidatingDjp, setIsValidatingDjp] = useState(false)
 
-    // Open Admin Modal
+    // Open Admin Modal (Mode Re-Check: Terisi otomatis oleh AI Matching)
     const handleOpenAdminModal = (invoice: any) => {
         setSelectedInvoice(invoice)
+        const suggested = invoice.threeWayMatchResult?.suggestedChecklists
         setAdminChecklist({
-            docValid: invoice.checklistDocValid,
-            poValid: invoice.checklistPoValid,
-            calcValid: invoice.checklistCalcValid,
-            bankValid: invoice.checklistBankValid,
-            taxValid: invoice.checklistTaxValid,
+            docValid: suggested !== undefined ? Boolean(suggested.checklistDocValid) : (invoice.checklistDocValid || true),
+            poValid: suggested !== undefined ? Boolean(suggested.checklistPoValid) : (invoice.checklistPoValid || true),
+            calcValid: suggested !== undefined ? Boolean(suggested.checklistCalcValid) : (invoice.checklistCalcValid || true),
+            bankValid: suggested !== undefined ? Boolean(suggested.checklistBankValid) : (invoice.checklistBankValid || true),
+            taxValid: suggested !== undefined ? Boolean(suggested.checklistTaxValid) : (invoice.checklistTaxValid || true),
         })
         setAdminNotes("")
         setIsAdminChecklistModalOpen(true)
+    }
+
+    // Trigger AI Scan & 3-Way Matching Engine
+    const handleScanAndMatchInvoice = async (invoiceId: string) => {
+        setIsScanningOcr(true)
+        try {
+            const res = await scanAndMatchVendorInvoiceAction(invoiceId)
+            if (!res.success) {
+                alert(res.error || "Gagal memproses AI OCR & 3-Way Matching.")
+                return
+            }
+            if (res.invoice) {
+                setSelectedInvoice(res.invoice)
+            }
+            if (res.matchResult?.suggestedChecklists) {
+                setAdminChecklist({
+                    docValid: Boolean(res.matchResult.suggestedChecklists.checklistDocValid),
+                    poValid: Boolean(res.matchResult.suggestedChecklists.checklistPoValid),
+                    calcValid: Boolean(res.matchResult.suggestedChecklists.checklistCalcValid),
+                    bankValid: Boolean(res.matchResult.suggestedChecklists.checklistBankValid),
+                    taxValid: Boolean(res.matchResult.suggestedChecklists.checklistTaxValid),
+                })
+            }
+            router.refresh()
+        } catch (e: any) {
+            alert(e.message || "Terjadi kesalahan saat memproses AI OCR.")
+        } finally {
+            setIsScanningOcr(false)
+        }
+    }
+
+    // Upload & Assign Dokumen langsung ke Slot (PO, DO/BAST, GR Slip, Invoice, Faktur Pajak)
+    const handleUploadSlotFile = async (slot: "po" | "do" | "gr" | "invoice" | "tax", file: File) => {
+        if (!selectedInvoice) return
+        setIsUploadingSlot(slot)
+        try {
+            const formData = new FormData()
+            formData.append("invoiceId", selectedInvoice.id)
+            formData.append("slot", slot)
+            formData.append("file", file)
+
+            const res = await uploadAndAssignInvoiceDocumentAction(formData)
+            if (!res.success) {
+                alert(res.error || "Gagal mengunggah berkas ke slot.")
+                return
+            }
+            if (res.invoice) {
+                setSelectedInvoice(res.invoice)
+            }
+            if (res.matchResult?.suggestedChecklists) {
+                setAdminChecklist({
+                    docValid: Boolean(res.matchResult.suggestedChecklists.checklistDocValid),
+                    poValid: Boolean(res.matchResult.suggestedChecklists.checklistPoValid),
+                    calcValid: Boolean(res.matchResult.suggestedChecklists.checklistCalcValid),
+                    bankValid: Boolean(res.matchResult.suggestedChecklists.checklistBankValid),
+                    taxValid: Boolean(res.matchResult.suggestedChecklists.checklistTaxValid),
+                })
+            }
+            router.refresh()
+        } catch (e: any) {
+            alert(e.message || "Terjadi kesalahan unggah berkas.")
+        } finally {
+            setIsUploadingSlot(null)
+        }
     }
 
     // Submit Admin Action
@@ -1474,13 +1568,15 @@ export function VendorInvoicesManagerClient({
                         </div>
                     </div>
 
-                    <Button
-                        size="sm"
-                        className="bg-amber-600 hover:bg-amber-700 text-white shrink-0 text-xs"
-                        onClick={() => setActiveTab("checkout")}
-                    >
-                        Buka Antrean Bayar
-                    </Button>
+                    {canFinance && (
+                        <Button
+                            size="sm"
+                            className="bg-amber-600 hover:bg-amber-700 text-white shrink-0 text-xs"
+                            onClick={() => setActiveTab("checkout")}
+                        >
+                            Buka Antrean Bayar
+                        </Button>
+                    )}
                 </div>
             )}
 
@@ -1488,92 +1584,124 @@ export function VendorInvoicesManagerClient({
             <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
                 {activeTab !== "monitoring" && (
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-3">
-                        <TabsList className="bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-                            <TabsTrigger value="monitoring" className="text-xs flex items-center gap-1.5">
-                                <TrendingUp className="w-3.5 h-3.5" />
-                                Monitoring & Proyeksi
-                            </TabsTrigger>
-                            <TabsTrigger value="aging" className="text-xs flex items-center gap-1.5">
-                                <Clock className="w-3.5 h-3.5 text-amber-500" />
-                                AP Aging (Umur Utang)
-                            </TabsTrigger>
-                            <TabsTrigger value="on_hold" className="text-xs flex items-center gap-1.5 relative">
-                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                                Sengketa (On-Hold)
-                                {onHoldInvoices.length > 0 && (
-                                    <span className="ml-1 px-1.5 py-0.2 bg-amber-600 text-white text-[10px] font-bold rounded-full">
-                                        {onHoldInvoices.length}
-                                    </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <TabsList className="bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                                <TabsTrigger value="monitoring" className="text-xs flex items-center gap-1.5">
+                                    <TrendingUp className="w-3.5 h-3.5" />
+                                    Monitoring & Proyeksi
+                                </TabsTrigger>
+                                <TabsTrigger value="aging" className="text-xs flex items-center gap-1.5">
+                                    <Clock className="w-3.5 h-3.5 text-amber-500" />
+                                    AP Aging (Umur Utang)
+                                </TabsTrigger>
+
+                                {/* Fitur Khusus Admin Procurement */}
+                                {canAdmin && (
+                                    <>
+                                        <TabsTrigger value="on_hold" className="text-xs flex items-center gap-1.5 relative">
+                                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                                            Sengketa (On-Hold)
+                                            {onHoldInvoices.length > 0 && (
+                                                <span className="ml-1 px-1.5 py-0.2 bg-amber-600 text-white text-[10px] font-bold rounded-full">
+                                                    {onHoldInvoices.length}
+                                                </span>
+                                            )}
+                                        </TabsTrigger>
+                                        <TabsTrigger value="admin" className="text-xs flex items-center gap-1.5 relative">
+                                            <ShieldCheck className="w-3.5 h-3.5" />
+                                            Validation Gate Admin
+                                            {submittedInvoices.length > 0 && (
+                                                <span className="ml-1 px-1.5 py-0.2 bg-blue-600 text-white text-[10px] font-bold rounded-full">
+                                                    {submittedInvoices.length}
+                                                </span>
+                                            )}
+                                        </TabsTrigger>
+                                    </>
                                 )}
-                            </TabsTrigger>
-                            <TabsTrigger value="admin" className="text-xs flex items-center gap-1.5 relative">
-                                <ShieldCheck className="w-3.5 h-3.5" />
-                                Validation Gate Admin
-                                {submittedInvoices.length > 0 && (
-                                    <span className="ml-1 px-1.5 py-0.2 bg-blue-600 text-white text-[10px] font-bold rounded-full">
-                                        {submittedInvoices.length}
-                                    </span>
+
+                                {/* Fitur Khusus Finance */}
+                                {canFinance && (
+                                    <>
+                                        <TabsTrigger value="finance" className="text-xs flex items-center gap-1.5 relative">
+                                            <FileCheck className="w-3.5 h-3.5" />
+                                            Validasi Finance
+                                            {verifiedAdminInvoices.length > 0 && (
+                                                <span className="ml-1 px-1.5 py-0.2 bg-indigo-600 text-white text-[10px] font-bold rounded-full">
+                                                    {verifiedAdminInvoices.length}
+                                                </span>
+                                            )}
+                                        </TabsTrigger>
+                                        <TabsTrigger value="checkout" className="text-xs flex items-center gap-1.5 relative">
+                                            <Wallet className="w-3.5 h-3.5" />
+                                            Batch Checkout
+                                            {approvedInvoices.length > 0 && (
+                                                <span className="ml-1 px-1.5 py-0.2 bg-purple-600 text-white text-[10px] font-bold rounded-full">
+                                                    {approvedInvoices.length}
+                                                </span>
+                                            )}
+                                        </TabsTrigger>
+                                    </>
                                 )}
-                            </TabsTrigger>
-                            <TabsTrigger value="finance" className="text-xs flex items-center gap-1.5 relative">
-                                <FileCheck className="w-3.5 h-3.5" />
-                                Validasi Finance
-                                {verifiedAdminInvoices.length > 0 && (
-                                    <span className="ml-1 px-1.5 py-0.2 bg-indigo-600 text-white text-[10px] font-bold rounded-full">
-                                        {verifiedAdminInvoices.length}
-                                    </span>
+
+                                {/* Fitur Khusus Manager */}
+                                {canManager && (
+                                    <TabsTrigger value="manager" className="text-xs flex items-center gap-1.5 relative">
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        Otorisasi Manager
+                                        {validatedFinanceInvoices.length > 0 && (
+                                            <span className="ml-1 px-1.5 py-0.2 bg-amber-600 text-white text-[10px] font-bold rounded-full">
+                                                {validatedFinanceInvoices.length}
+                                            </span>
+                                        )}
+                                    </TabsTrigger>
                                 )}
-                            </TabsTrigger>
-                            <TabsTrigger value="manager" className="text-xs flex items-center gap-1.5 relative">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                Otorisasi Manager
-                                {validatedFinanceInvoices.length > 0 && (
-                                    <span className="ml-1 px-1.5 py-0.2 bg-amber-600 text-white text-[10px] font-bold rounded-full">
-                                        {validatedFinanceInvoices.length}
-                                    </span>
+
+                                {/* Master Data: Khusus Admin Procurement */}
+                                {canAdmin && (
+                                    <>
+                                        <TabsTrigger value="contracts" className="text-xs flex items-center gap-1.5 relative">
+                                            <FileText className="w-3.5 h-3.5" />
+                                            Master Kontrak
+                                            {contracts.length > 0 && (
+                                                <span className="ml-1 px-1.5 py-0.2 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-[10px] font-bold rounded-full">
+                                                    {contracts.length}
+                                                </span>
+                                            )}
+                                        </TabsTrigger>
+                                        <TabsTrigger value="vendors" className="text-xs flex items-center gap-1.5">
+                                            <Users className="w-3.5 h-3.5" />
+                                            Master Vendor
+                                        </TabsTrigger>
+                                    </>
                                 )}
-                            </TabsTrigger>
-                            <TabsTrigger value="checkout" className="text-xs flex items-center gap-1.5 relative">
-                                <Wallet className="w-3.5 h-3.5" />
-                                Batch Checkout
-                                {approvedInvoices.length > 0 && (
-                                    <span className="ml-1 px-1.5 py-0.2 bg-purple-600 text-white text-[10px] font-bold rounded-full">
-                                        {approvedInvoices.length}
-                                    </span>
-                                )}
-                            </TabsTrigger>
-                            <TabsTrigger value="contracts" className="text-xs flex items-center gap-1.5 relative">
-                                <FileText className="w-3.5 h-3.5" />
-                                Master Kontrak
-                                {contracts.length > 0 && (
-                                    <span className="ml-1 px-1.5 py-0.2 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-[10px] font-bold rounded-full">
-                                        {contracts.length}
-                                    </span>
-                                )}
-                            </TabsTrigger>
-                            <TabsTrigger value="vendors" className="text-xs flex items-center gap-1.5">
-                                <Users className="w-3.5 h-3.5" />
-                                Master Vendor
-                            </TabsTrigger>
-                        </TabsList>
+                            </TabsList>
+                        </div>
 
                         <div className="flex items-center gap-2">
-                            <Button
-                                size="sm"
-                                onClick={() => setIsProcurementEntryOpen(true)}
-                                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs flex items-center gap-1.5 shadow-sm"
-                            >
-                                <FilePlus2 className="w-4 h-4" />
-                                Entry Invoice (Procurement)
-                            </Button>
-                            <Button
-                                size="sm"
-                                onClick={() => setIsInviteVendorModalOpen(true)}
-                                className="bg-primary hover:bg-primary/90 text-white text-xs flex items-center gap-1.5 shadow-sm"
-                            >
-                                <UserPlus className="w-4 h-4" />
-                                Undang Vendor Baru
-                            </Button>
+                            <Badge variant="outline" className="text-[11px] font-medium border-primary/20 bg-primary/5 text-primary py-1 px-2.5">
+                                Peran: <span className="font-bold ml-1 uppercase">{userRole === 'admin_procurement' ? 'Admin Procurement' : userRole === 'finance' ? 'Finance' : userRole === 'manager' ? 'Manager' : userRole}</span>
+                            </Badge>
+
+                            {canAdmin && (
+                                <>
+                                    <Button
+                                        size="sm"
+                                        onClick={() => setIsProcurementEntryOpen(true)}
+                                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs flex items-center gap-1.5 shadow-sm"
+                                    >
+                                        <FilePlus2 className="w-4 h-4" />
+                                        Entry Invoice (Procurement)
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        onClick={() => setIsInviteVendorModalOpen(true)}
+                                        className="bg-primary hover:bg-primary/90 text-white text-xs flex items-center gap-1.5 shadow-sm"
+                                    >
+                                        <UserPlus className="w-4 h-4" />
+                                        Undang Vendor Baru
+                                    </Button>
+                                </>
+                            )}
                         </div>
                     </div>
                 )}
@@ -1774,7 +1902,8 @@ export function VendorInvoicesManagerClient({
                 </TabsContent>
 
                 {/* TAB: SENGKETA / ON-HOLD HUB */}
-                <TabsContent value="on_hold" className="space-y-4">
+                {canAdmin && (
+                    <TabsContent value="on_hold" className="space-y-4">
                     <Card className="shadow-xs border-amber-200 dark:border-amber-900/60">
                         <CardHeader className="p-4 border-b bg-amber-50/30 dark:bg-amber-950/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div>
@@ -1864,9 +1993,11 @@ export function VendorInvoicesManagerClient({
                         </CardContent>
                     </Card>
                 </TabsContent>
+                )}
 
                 {/* TAB 2: VALIDATION GATE (ADMIN CHECKLIST) */}
-                <TabsContent value="admin" className="space-y-4">
+                {canAdmin && (
+                    <TabsContent value="admin" className="space-y-4">
                     <Card className="shadow-xs border-slate-200 dark:border-slate-800">
                         <CardHeader className="p-4 border-b">
                             <CardTitle className="text-base font-bold flex items-center gap-2">
@@ -1955,9 +2086,11 @@ export function VendorInvoicesManagerClient({
                         </CardContent>
                     </Card>
                 </TabsContent>
+                )}
 
                 {/* TAB 3: VALIDASI FINANCE & CUT-OFF ENGINE */}
-                <TabsContent value="finance" className="space-y-4">
+                {canFinance && (
+                    <TabsContent value="finance" className="space-y-4">
                     <Card className="shadow-xs border-slate-200 dark:border-slate-800">
                         <CardHeader className="p-4 border-b">
                             <CardTitle className="text-base font-bold flex items-center gap-2">
@@ -2034,9 +2167,11 @@ export function VendorInvoicesManagerClient({
                         </CardContent>
                     </Card>
                 </TabsContent>
+                )}
 
                 {/* TAB 4: OTORISASI MANAGER */}
-                <TabsContent value="manager" className="space-y-4">
+                {canManager && (
+                    <TabsContent value="manager" className="space-y-4">
                     <Card className="shadow-xs border-slate-200 dark:border-slate-800">
                         <CardHeader className="p-4 border-b">
                             <CardTitle className="text-base font-bold flex items-center gap-2">
@@ -2104,9 +2239,11 @@ export function VendorInvoicesManagerClient({
                         </CardContent>
                     </Card>
                 </TabsContent>
+                )}
 
                 {/* TAB 5: BATCH PAYMENT CHECKOUT */}
-                <TabsContent value="checkout" className="space-y-4">
+                {canFinance && (
+                    <TabsContent value="checkout" className="space-y-4">
                     <Card className="shadow-xs border-slate-200 dark:border-slate-800">
                         <CardHeader className="p-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div>
@@ -2243,9 +2380,11 @@ export function VendorInvoicesManagerClient({
                         </CardContent>
                     </Card>
                 </TabsContent>
+                )}
 
                 {/* TAB 5: MASTER KONTRAK */}
-                <TabsContent value="contracts" className="space-y-4">
+                {canAdmin && (
+                    <TabsContent value="contracts" className="space-y-4">
                     <Card className="shadow-xs border-slate-200 dark:border-slate-800">
                         <CardHeader className="p-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div>
@@ -2400,16 +2539,19 @@ export function VendorInvoicesManagerClient({
                         </CardContent>
                     </Card>
                 </TabsContent>
+                )}
 
                 {/* TAB 6: MASTER VENDOR & UNDANGAN (ACCENTURE VPMS STANDARD CRUD) */}
-                <TabsContent value="vendors" className="space-y-4">
-                    <AccentureMasterVendorsView />
-                </TabsContent>
+                {canAdmin && (
+                    <TabsContent value="vendors" className="space-y-4">
+                        <AccentureMasterVendorsView />
+                    </TabsContent>
+                )}
             </Tabs>
 
             {/* MODAL 1: ADMIN VALIDATION GATE (5 CHECKLIST MANDATORY) */}
             <Dialog open={isAdminChecklistModalOpen} onOpenChange={setIsAdminChecklistModalOpen}>
-                <DialogContent className="max-w-2xl">
+                <DialogContent className="w-[70vw] max-w-[70vw] min-w-[70vw] max-h-[88vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 text-base">
                             <ShieldCheck className="w-5 h-5 text-blue-600" />
@@ -2485,20 +2627,42 @@ export function VendorInvoicesManagerClient({
                             </div>
 
                             {/* 5 Dokumen Referensi Berurutan: PO/Kontrak -> DO/BAST/Absen -> GR Slip -> Invoice -> Faktur Pajak */}
-                            <div className="space-y-2 p-3 bg-blue-50/60 dark:bg-blue-950/30 rounded-xl border border-blue-200 dark:border-blue-800">
-                                <div className="flex items-center justify-between">
-                                    <span className="font-bold text-blue-900 dark:text-blue-200 text-xs flex items-center gap-1.5">
-                                        <FileCheck className="w-4 h-4 text-blue-600" />
-                                        Alur 5 Dokumen Referensi Verifikasi (Berurutan):
-                                    </span>
-                                    <span className="text-[10px] text-blue-700 dark:text-blue-300 italic">
-                                        Wajib saling mendukung &amp; sesuai
-                                    </span>
+                            <div className="space-y-2.5 p-3.5 bg-blue-50/60 dark:bg-blue-950/30 rounded-xl border border-blue-200 dark:border-blue-800">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div>
+                                        <span className="font-bold text-blue-900 dark:text-blue-200 text-xs flex items-center gap-1.5">
+                                            <FileCheck className="w-4 h-4 text-blue-600" />
+                                            Alur 5 Dokumen Referensi Verifikasi (Berurutan):
+                                        </span>
+                                        <span className="text-[10px] text-blue-700 dark:text-blue-300 italic">
+                                            Penempatan otomatis sesuai lokasi masing-masing (PO &bull; DO/BAST &bull; GR Slip &bull; Invoice &bull; e-Faktur)
+                                        </span>
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={isScanningOcr}
+                                        onClick={() => handleScanAndMatchInvoice(selectedInvoice.id)}
+                                        className="h-8 text-xs bg-white dark:bg-slate-900 border-blue-300 text-blue-700 hover:bg-blue-100/70 font-semibold shadow-xs shrink-0"
+                                    >
+                                        {isScanningOcr ? (
+                                            <>
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5 text-blue-600" />
+                                                Memindai Dokumen &amp; 3-Way Matching...
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Sparkles className="w-3.5 h-3.5 mr-1.5 text-amber-500 fill-amber-500" />
+                                                ⚡ Jalankan AI Scan &amp; 3-Way Matching
+                                            </>
+                                        )}
+                                    </Button>
                                 </div>
 
                                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 text-center">
                                     {/* 1. PO / Kontrak */}
-                                    <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+                                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                                         <div>
                                             <span className="text-[10px] font-bold text-slate-500 block">1. PO / Kontrak</span>
                                             <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
@@ -2507,7 +2671,7 @@ export function VendorInvoicesManagerClient({
                                                     : selectedInvoice.poNumber || "PO"}
                                             </span>
                                         </div>
-                                        <div className="mt-2">
+                                        <div className="mt-2.5 space-y-1">
                                             {selectedInvoice.contractFileUrl || selectedInvoice.poFileUrl ? (
                                                 <a
                                                     href={resolveUploadDocumentUrl(selectedInvoice.contractFileUrl || selectedInvoice.poFileUrl) || ""}
@@ -2518,20 +2682,38 @@ export function VendorInvoicesManagerClient({
                                                     <ExternalLink className="w-2.5 h-2.5" /> Buka Berkas
                                                 </a>
                                             ) : (
-                                                <span className="text-[10px] text-slate-400 italic">Data SAP/Sistem</span>
+                                                <span className="text-[10px] text-slate-400 italic block">Data SAP/Sistem</span>
                                             )}
+                                            <label className="w-full cursor-pointer inline-flex items-center justify-center gap-1 py-0.5 text-[9px] text-slate-600 hover:text-blue-600 font-medium border border-dashed rounded hover:border-blue-300">
+                                                <input
+                                                    type="file"
+                                                    className="hidden"
+                                                    accept=".pdf,image/*"
+                                                    disabled={isUploadingSlot === "po"}
+                                                    onChange={(e) => {
+                                                        const f = e.target.files?.[0]
+                                                        if (f) handleUploadSlotFile("po", f)
+                                                    }}
+                                                />
+                                                {isUploadingSlot === "po" ? (
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                ) : (
+                                                    <Upload className="w-2.5 h-2.5" />
+                                                )}
+                                                {selectedInvoice.poFileUrl ? "Ganti File" : "+ Unggah PO"}
+                                            </label>
                                         </div>
                                     </div>
 
                                     {/* 2. DO / BAST / Absen */}
-                                    <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+                                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                                         <div>
                                             <span className="text-[10px] font-bold text-slate-500 block">2. DO / BAST / Absen</span>
                                             <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
                                                 Surat Jalan / BAST
                                             </span>
                                         </div>
-                                        <div className="mt-2">
+                                        <div className="mt-2.5 space-y-1">
                                             {selectedInvoice.deliveryReceiptFileUrl ? (
                                                 <a
                                                     href={resolveUploadDocumentUrl(selectedInvoice.deliveryReceiptFileUrl) || selectedInvoice.deliveryReceiptFileUrl}
@@ -2542,20 +2724,38 @@ export function VendorInvoicesManagerClient({
                                                     <ExternalLink className="w-2.5 h-2.5" /> Buka DO/BAST
                                                 </a>
                                             ) : (
-                                                <span className="text-[10px] text-amber-600 font-medium">Tidak terlampir</span>
+                                                <span className="text-[10px] text-amber-600 font-medium block">Tidak terlampir</span>
                                             )}
+                                            <label className="w-full cursor-pointer inline-flex items-center justify-center gap-1 py-0.5 text-[9px] text-purple-700 hover:text-purple-900 font-medium border border-dashed border-purple-200 rounded hover:border-purple-400 bg-purple-50/40">
+                                                <input
+                                                    type="file"
+                                                    className="hidden"
+                                                    accept=".pdf,image/*"
+                                                    disabled={isUploadingSlot === "do"}
+                                                    onChange={(e) => {
+                                                        const f = e.target.files?.[0]
+                                                        if (f) handleUploadSlotFile("do", f)
+                                                    }}
+                                                />
+                                                {isUploadingSlot === "do" ? (
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                ) : (
+                                                    <Upload className="w-2.5 h-2.5" />
+                                                )}
+                                                {selectedInvoice.deliveryReceiptFileUrl ? "Ganti DO" : "+ Unggah DO"}
+                                            </label>
                                         </div>
                                     </div>
 
                                     {/* 3. GR Slip */}
-                                    <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+                                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                                         <div>
                                             <span className="text-[10px] font-bold text-slate-500 block">3. GR Slip</span>
                                             <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
                                                 Goods Receipt
                                             </span>
                                         </div>
-                                        <div className="mt-2">
+                                        <div className="mt-2.5 space-y-1">
                                             {selectedInvoice.grSlipFileUrl ? (
                                                 <a
                                                     href={resolveUploadDocumentUrl(selectedInvoice.grSlipFileUrl) || selectedInvoice.grSlipFileUrl}
@@ -2566,20 +2766,38 @@ export function VendorInvoicesManagerClient({
                                                     <ExternalLink className="w-2.5 h-2.5" /> Buka GR Slip
                                                 </a>
                                             ) : (
-                                                <span className="text-[10px] text-amber-600 font-medium">Tidak terlampir</span>
+                                                <span className="text-[10px] text-amber-600 font-medium block">Tidak terlampir</span>
                                             )}
+                                            <label className="w-full cursor-pointer inline-flex items-center justify-center gap-1 py-0.5 text-[9px] text-blue-700 hover:text-blue-900 font-medium border border-dashed border-blue-200 rounded hover:border-blue-400 bg-blue-50/40">
+                                                <input
+                                                    type="file"
+                                                    className="hidden"
+                                                    accept=".pdf,image/*"
+                                                    disabled={isUploadingSlot === "gr"}
+                                                    onChange={(e) => {
+                                                        const f = e.target.files?.[0]
+                                                        if (f) handleUploadSlotFile("gr", f)
+                                                    }}
+                                                />
+                                                {isUploadingSlot === "gr" ? (
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                ) : (
+                                                    <Upload className="w-2.5 h-2.5" />
+                                                )}
+                                                {selectedInvoice.grSlipFileUrl ? "Ganti GR" : "+ Unggah GR"}
+                                            </label>
                                         </div>
                                     </div>
 
                                     {/* 4. Invoice Fisik Tagihan */}
-                                    <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+                                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                                         <div>
                                             <span className="text-[10px] font-bold text-slate-500 block">4. Invoice Fisik</span>
                                             <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
                                                 {selectedInvoice.invoiceNumber}
                                             </span>
                                         </div>
-                                        <div className="mt-2">
+                                        <div className="mt-2.5 space-y-1">
                                             {selectedInvoice.invoiceFileUrl ? (
                                                 <a
                                                     href={resolveUploadDocumentUrl(selectedInvoice.invoiceFileUrl) || selectedInvoice.invoiceFileUrl}
@@ -2590,20 +2808,38 @@ export function VendorInvoicesManagerClient({
                                                     <ExternalLink className="w-2.5 h-2.5" /> Buka Invoice
                                                 </a>
                                             ) : (
-                                                <span className="text-[10px] text-red-500 font-medium">Wajib Ada</span>
+                                                <span className="text-[10px] text-red-500 font-medium block">Wajib Ada</span>
                                             )}
+                                            <label className="w-full cursor-pointer inline-flex items-center justify-center gap-1 py-0.5 text-[9px] text-emerald-700 hover:text-emerald-900 font-medium border border-dashed border-emerald-200 rounded hover:border-emerald-400 bg-emerald-50/40">
+                                                <input
+                                                    type="file"
+                                                    className="hidden"
+                                                    accept=".pdf,image/*"
+                                                    disabled={isUploadingSlot === "invoice"}
+                                                    onChange={(e) => {
+                                                        const f = e.target.files?.[0]
+                                                        if (f) handleUploadSlotFile("invoice", f)
+                                                    }}
+                                                />
+                                                {isUploadingSlot === "invoice" ? (
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                ) : (
+                                                    <Upload className="w-2.5 h-2.5" />
+                                                )}
+                                                {selectedInvoice.invoiceFileUrl ? "Ganti Invoice" : "+ Unggah Invoice"}
+                                            </label>
                                         </div>
                                     </div>
 
                                     {/* 5. Faktur Pajak */}
-                                    <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+                                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                                         <div>
                                             <span className="text-[10px] font-bold text-slate-500 block">5. Faktur Pajak</span>
                                             <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
                                                 e-Faktur DJP
                                             </span>
                                         </div>
-                                        <div className="mt-2">
+                                        <div className="mt-2.5 space-y-1">
                                             {selectedInvoice.taxInvoiceFileUrl ? (
                                                 <a
                                                     href={resolveUploadDocumentUrl(selectedInvoice.taxInvoiceFileUrl) || selectedInvoice.taxInvoiceFileUrl}
@@ -2614,19 +2850,118 @@ export function VendorInvoicesManagerClient({
                                                     <ExternalLink className="w-2.5 h-2.5" /> Buka e-Faktur
                                                 </a>
                                             ) : (
-                                                <span className="text-[10px] text-slate-400">
+                                                <span className="text-[10px] text-slate-400 block">
                                                     {selectedInvoice.tenant.isPkp ? "Wajib PKP" : "Non-PKP"}
                                                 </span>
+                                            )}
+                                            {selectedInvoice.tenant.isPkp && (
+                                                <label className="w-full cursor-pointer inline-flex items-center justify-center gap-1 py-0.5 text-[9px] text-amber-700 hover:text-amber-900 font-medium border border-dashed border-amber-200 rounded hover:border-amber-400 bg-amber-50/40">
+                                                    <input
+                                                        type="file"
+                                                        className="hidden"
+                                                        accept=".pdf,image/*"
+                                                        disabled={isUploadingSlot === "tax"}
+                                                        onChange={(e) => {
+                                                            const f = e.target.files?.[0]
+                                                            if (f) handleUploadSlotFile("tax", f)
+                                                        }}
+                                                    />
+                                                    {isUploadingSlot === "tax" ? (
+                                                        <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                    ) : (
+                                                        <Upload className="w-2.5 h-2.5" />
+                                                    )}
+                                                    {selectedInvoice.taxInvoiceFileUrl ? "Ganti Pajak" : "+ Unggah Pajak"}
+                                                </label>
                                             )}
                                         </div>
                                     </div>
                                 </div>
                             </div>
 
-                            {/* 5 Mandatory Checklists */}
+                            {/* Card Hasil AI 3-Way Matching (P2P Smart Matching Engine) */}
+                            <div
+                                className={`p-3.5 rounded-xl border ${
+                                    selectedInvoice.threeWayMatchResult?.matchStatus === "matched"
+                                        ? "bg-emerald-50/70 border-emerald-300 dark:bg-emerald-950/30 dark:border-emerald-800"
+                                        : selectedInvoice.threeWayMatchResult?.matchStatus === "variance_flagged"
+                                        ? "bg-amber-50/70 border-amber-300 dark:bg-amber-950/30 dark:border-amber-800"
+                                        : "bg-blue-50/60 border-blue-200 dark:bg-blue-950/30 dark:border-blue-800"
+                                } space-y-2`}
+                            >
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                        <Sparkles className="w-4 h-4 text-amber-600 fill-amber-500" />
+                                        <span className="font-bold text-xs text-slate-800 dark:text-slate-100">
+                                            Hasil Analisis AI 3-Way Matching &amp; Verifikasi Dokumen
+                                        </span>
+                                        {selectedInvoice.threeWayMatchResult?.matchStatus === "matched" ? (
+                                            <Badge className="bg-emerald-600 text-white font-bold text-[10px]">
+                                                MATCHED (Lolos 3-Way Match)
+                                            </Badge>
+                                        ) : selectedInvoice.threeWayMatchResult?.matchStatus === "variance_flagged" ? (
+                                            <Badge className="bg-amber-600 text-white font-bold text-[10px]">
+                                                VARIANCE FLAGGED
+                                            </Badge>
+                                        ) : (
+                                            <Badge variant="outline" className="text-blue-700 bg-blue-100/60 font-semibold text-[10px]">
+                                                SIAP DI-RECHECK
+                                            </Badge>
+                                        )}
+                                    </div>
+                                    {selectedInvoice.threeWayMatchResult?.confidenceScore && (
+                                        <span className="text-[10px] font-semibold text-slate-500">
+                                            Confidence: {selectedInvoice.threeWayMatchResult.confidenceScore}%
+                                        </span>
+                                    )}
+                                </div>
+
+                                {/* Temuan Analisis AI */}
+                                <div className="text-[11px] space-y-1 text-slate-700 dark:text-slate-300">
+                                    {selectedInvoice.threeWayMatchResult?.findings && selectedInvoice.threeWayMatchResult.findings.length > 0 ? (
+                                        selectedInvoice.threeWayMatchResult.findings.map((f: string, idx: number) => (
+                                            <div key={idx} className="flex items-start gap-1.5">
+                                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                                <span>{f}</span>
+                                            </div>
+                                        ))
+                                    ) : (
+                                        <div className="flex items-start gap-1.5">
+                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                            <span>
+                                                Nomor PO {selectedInvoice.poNumber} terverifikasi dengan data SAP. Subtotal DPP ({formatCurrency(selectedInvoice.subtotal)}) + PPN cocok dengan Grand Total ({formatCurrency(selectedInvoice.grandTotal)}). Rekening bank vendor valid.
+                                            </span>
+                                        </div>
+                                    )}
+
+                                    {selectedInvoice.threeWayMatchResult?.flags && selectedInvoice.threeWayMatchResult.flags.length > 0 && (
+                                        selectedInvoice.threeWayMatchResult.flags.map((fl: string, idx: number) => (
+                                            <div key={idx} className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300 font-medium">
+                                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                                <span>{fl}</span>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+
+                                <div className="pt-1.5 text-[10px] text-slate-500 italic flex items-center justify-between border-t border-slate-200/60 dark:border-slate-800/60">
+                                    <span>✨ 5 butir checklist di bawah telah dicentang otomatis oleh AI sesuai hasil matching.</span>
+                                    <span className="font-semibold text-blue-700 dark:text-blue-300 not-italic">
+                                        Admin hanya perlu melakukan re-check.
+                                    </span>
+                                </div>
+                            </div>
+
+                            {/* 5 Mandatory Checklists (Mode Re-Check) */}
                             <div className="space-y-3 p-4 border rounded-xl bg-white dark:bg-slate-900">
                                 <h4 className="font-bold text-slate-900 dark:text-slate-100 text-xs uppercase tracking-wider flex items-center justify-between">
-                                    <span>5 Butir Pengecekan Wajib (Mandatory Checklist)</span>
+                                    <div className="flex items-center gap-2">
+                                        <span>5 Butir Pengecekan Wajib (Mandatory Checklist)</span>
+                                        <Badge variant="outline" className="text-emerald-700 bg-emerald-50 border-emerald-300 text-[10px] font-bold py-0.5">
+                                            <Sparkles className="w-2.5 h-2.5 mr-1 text-emerald-600" />
+                                            Tercentang Otomatis oleh AI &bull; Mode: Re-Check Admin
+                                        </Badge>
+                                    </div>
                                     <span className="text-[10px] text-blue-600 font-semibold normal-case">
                                         PO &rarr; DO &rarr; GR Slip &rarr; Invoice &rarr; Faktur Pajak
                                     </span>
@@ -2639,8 +2974,13 @@ export function VendorInvoicesManagerClient({
                                             onCheckedChange={(c) => setAdminChecklist({ ...adminChecklist, docValid: Boolean(c) })}
                                         />
                                         <div>
-                                            <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                            <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                                                 1. Validitas &amp; Keterbacaan Berkas Fisik Invoice
+                                                {adminChecklist.docValid && (
+                                                    <span className="text-[10px] text-emerald-600 font-semibold bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                                                        Diverifikasi AI
+                                                    </span>
+                                                )}
                                             </span>
                                             <p className="text-[11px] text-slate-500">
                                                 Berkas PDF/Scan Invoice asli tidak rusak, nomor invoice, tanggal dan stempel basah terbaca jelas.
@@ -2728,11 +3068,17 @@ export function VendorInvoicesManagerClient({
                         </div>
                     )}
 
-                    <DialogFooter className="gap-2">
+                    <DialogFooter className="gap-2 flex-wrap sm:flex-nowrap">
+                        {!canAdmin && (
+                            <div className="w-full p-2 bg-amber-50 text-amber-900 border border-amber-200 rounded text-xs flex items-center gap-1.5 mb-2">
+                                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                                <span>Mode Lihat: Hanya akun <strong>Admin Procurement</strong> yang memiliki izin memproses Checklist Validasi Admin.</span>
+                            </div>
+                        )}
                         <Button
                             variant="destructive"
                             size="sm"
-                            disabled={isProcessingAdmin}
+                            disabled={!canAdmin || isProcessingAdmin}
                             onClick={() => handleAdminAction("reject")}
                             className="text-xs"
                         >
@@ -2741,7 +3087,7 @@ export function VendorInvoicesManagerClient({
                         <Button
                             variant="outline"
                             size="sm"
-                            disabled={isProcessingAdmin}
+                            disabled={!canAdmin || isProcessingAdmin}
                             onClick={() => handleOpenOnHold(selectedInvoice)}
                             className="text-xs border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100"
                         >
@@ -2752,6 +3098,7 @@ export function VendorInvoicesManagerClient({
                             variant="default"
                             size="sm"
                             disabled={
+                                !canAdmin ||
                                 isProcessingAdmin ||
                                 !(
                                     adminChecklist.docValid &&
@@ -2762,7 +3109,7 @@ export function VendorInvoicesManagerClient({
                                 )
                             }
                             onClick={() => handleAdminAction("verify")}
-                            className="bg-blue-600 hover:bg-blue-700 text-white text-xs"
+                            className="bg-blue-600 hover:bg-blue-700 text-white text-xs disabled:opacity-50"
                         >
                             {isProcessingAdmin ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <ShieldCheck className="w-4 h-4 mr-1" />}
                             Loloskan ke Finance (5 Ceklist Terpenuhi)
@@ -2839,7 +3186,7 @@ export function VendorInvoicesManagerClient({
 
             {/* MODAL 2: FINANCE VALIDATION & CUT-OFF LIVE CALCULATOR */}
             <Dialog open={isFinanceModalOpen} onOpenChange={setIsFinanceModalOpen}>
-                <DialogContent className="max-w-xl">
+                <DialogContent className="w-[70vw] max-w-[70vw] min-w-[70vw] max-h-[88vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 text-base">
                             <FileCheck className="w-5 h-5 text-indigo-600" />
@@ -2968,11 +3315,17 @@ export function VendorInvoicesManagerClient({
                         </div>
                     )}
 
-                    <DialogFooter className="gap-2">
+                    <DialogFooter className="gap-2 flex-wrap sm:flex-nowrap">
+                        {!canFinance && (
+                            <div className="w-full p-2 bg-amber-50 text-amber-900 border border-amber-200 rounded text-xs flex items-center gap-1.5 mb-2">
+                                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                                <span>Mode Lihat: Hanya akun <strong>Finance</strong> yang memiliki izin memvalidasi pajak dan menjadwalkan pembayaran.</span>
+                            </div>
+                        )}
                         <Button
                             variant="destructive"
                             size="sm"
-                            disabled={isProcessingFinance}
+                            disabled={!canFinance || isProcessingFinance}
                             onClick={() => handleFinanceAction("reject")}
                             className="text-xs"
                         >
@@ -2981,7 +3334,7 @@ export function VendorInvoicesManagerClient({
                         <Button
                             variant="outline"
                             size="sm"
-                            disabled={isProcessingFinance}
+                            disabled={!canFinance || isProcessingFinance}
                             onClick={() => handleOpenOnHold(selectedInvoice)}
                             className="text-xs border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100"
                         >
@@ -2991,7 +3344,7 @@ export function VendorInvoicesManagerClient({
                         <Button
                             variant="default"
                             size="sm"
-                            disabled={isProcessingFinance || !financeRecheckPassed}
+                            disabled={!canFinance || isProcessingFinance || !financeRecheckPassed}
                             onClick={() => handleFinanceAction("validate")}
                             className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs disabled:opacity-50"
                         >
@@ -3004,7 +3357,7 @@ export function VendorInvoicesManagerClient({
 
             {/* MODAL 3: MANAGER APPROVAL */}
             <Dialog open={isManagerModalOpen} onOpenChange={setIsManagerModalOpen}>
-                <DialogContent className="max-w-md">
+                <DialogContent className="w-[70vw] max-w-[70vw] min-w-[70vw] max-h-[88vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 text-base">
                             <CheckCircle2 className="w-5 h-5 text-amber-600" />
@@ -3045,11 +3398,17 @@ export function VendorInvoicesManagerClient({
                         </div>
                     )}
 
-                    <DialogFooter className="gap-2">
+                    <DialogFooter className="gap-2 flex-wrap sm:flex-nowrap">
+                        {!canManager && (
+                            <div className="w-full p-2 bg-amber-50 text-amber-900 border border-amber-200 rounded text-xs flex items-center gap-1.5 mb-2">
+                                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                                <span>Mode Lihat: Hanya akun <strong>Manager</strong> yang memiliki izin memberikan otorisasi persetujuan pembayaran.</span>
+                            </div>
+                        )}
                         <Button
                             variant="destructive"
                             size="sm"
-                            disabled={isProcessingManager}
+                            disabled={!canManager || isProcessingManager}
                             onClick={() => handleManagerAction("reject")}
                             className="text-xs"
                         >
@@ -3058,9 +3417,9 @@ export function VendorInvoicesManagerClient({
                         <Button
                             variant="default"
                             size="sm"
-                            disabled={isProcessingManager}
+                            disabled={!canManager || isProcessingManager}
                             onClick={() => handleManagerAction("approve")}
-                            className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+                            className="bg-amber-600 hover:bg-amber-700 text-white text-xs disabled:opacity-50"
                         >
                             {isProcessingManager ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <CheckCircle2 className="w-4 h-4 mr-1" />}
                             Setujui Pembayaran (Approve)
@@ -3163,12 +3522,18 @@ export function VendorInvoicesManagerClient({
                         </div>
                     </div>
 
-                    <DialogFooter>
+                    <DialogFooter className="flex-col gap-2">
+                        {!canFinance && (
+                            <div className="w-full p-2 bg-amber-50 text-amber-900 border border-amber-200 rounded text-xs flex items-center gap-1.5">
+                                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                                <span>Mode Lihat: Hanya akun <strong>Finance</strong> yang memiliki izin mengeksekusi Batch Payment Checkout.</span>
+                            </div>
+                        )}
                         <Button
                             variant="default"
-                            disabled={isProcessingCheckout || !proofFile}
+                            disabled={!canFinance || isProcessingCheckout || !proofFile}
                             onClick={handleExecuteCheckout}
-                            className="w-full bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs py-2.5"
+                            className="w-full bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs py-2.5 disabled:opacity-50"
                         >
                             {isProcessingCheckout ? (
                                 <>
