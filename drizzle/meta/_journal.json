@@ -288,6 +288,13 @@
       "when": 1793677432052,
       "tag": "0040_heavy_firedrake",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795420196094,
+      "tag": "0041_goofy_slapstick",
+      "breakpoints": true
     }
   ]
 }

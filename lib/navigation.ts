@@ -125,6 +125,11 @@ export const navigationConfig: NavSection[] = [
                         url: "/dashboard/vendor-invoices",
                         resource: "vendor-invoices",
                     },
+                    {
+                        title: "e-Procurement (PROline)",
+                        url: "/dashboard/procurement",
+                        resource: "procurement",
+                    },
                 ],
             },
             {

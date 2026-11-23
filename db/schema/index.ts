@@ -303,3 +303,6 @@ export * from "./approval-quotation-engine";
 // WhatsApp Center & Bot AI
 export * from "./whatsapp";
 
+// Procurement / PROline Versi Chitra
+export * from "./procurement";
+
