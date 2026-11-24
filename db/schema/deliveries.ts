@@ -74,6 +74,7 @@ export const deliveryItems = pgTable("delivery_items", {
     orderedQuantity: integer("ordered_quantity").default(0).notNull(),
     deliveredQuantity: integer("delivered_quantity").default(0).notNull(),
     serialNumbers: text("serial_numbers").array(),
+    itemOrder: integer("item_order").default(0).notNull(),
 }, (table) => ({
     deliveryIdIdx: index("delivery_items_delivery_id_idx").on(table.deliveryId),
     productIdIdx: index("delivery_items_product_id_idx").on(table.productId),

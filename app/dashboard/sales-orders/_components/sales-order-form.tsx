@@ -42,7 +42,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { toast } from "sonner"
-import { Search, Package, Plus, Check, Save, Trash2, ArrowLeft, AlertTriangle, XCircle, ChevronsUpDown, ExternalLink } from "lucide-react"
+import { Search, Package, Plus, Check, Save, Trash2, ArrowLeft, AlertTriangle, XCircle, ChevronsUpDown, ExternalLink, GripVertical, ChevronUp, ChevronDown } from "lucide-react"
 import Link from "next/link"
 import { findCkDefaultMasterPriceSuggestion, getCkMasterPriceLabel, isCkCustomer, type CkMasterPriceReference } from "@/lib/ck-master-price"
 import { cn } from "@/lib/utils"
@@ -61,6 +61,7 @@ interface OrderItem {
     unitPrice: number
     discount: number
     tax: number
+    itemOrder?: number
 }
 
 interface SalesOrderFormProps {
@@ -440,6 +441,19 @@ export function SalesOrderForm({
         setItems(prev => prev.filter((_, i) => i !== index))
     }
 
+    const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
+    const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
+
+    const moveItem = (fromIndex: number, toIndex: number) => {
+        if (toIndex < 0 || toIndex >= items.length || fromIndex === toIndex) return
+        setItems(prev => {
+            const next = [...prev]
+            const [moved] = next.splice(fromIndex, 1)
+            next.splice(toIndex, 0, moved)
+            return next
+        })
+    }
+
     const updateItem = (index: number, field: keyof OrderItem, value: number) => {
         setItems(prev => prev.map((item, i) => i === index ? { ...item, [field]: value } : item))
     }
@@ -547,13 +561,14 @@ export function SalesOrderForm({
                 notes: notes || undefined,
                 discount,
                 shipping,
-                items: items.map(item => ({
+                items: items.map((item, index) => ({
                     id: item.id,
                     productId: item.productId,
                     quantity: item.quantity,
                     unitPrice: item.unitPrice,
                     discount: item.discount,
                     tax: item.tax,
+                    itemOrder: index,
                 })),
             }
 
@@ -1210,11 +1225,69 @@ export function SalesOrderForm({
                                 items.map((item, index) => {
                                     const lineSubtotal = item.quantity * item.unitPrice - item.discount + item.tax
                                     return (
-                                        <div key={index} className="rounded-xl border bg-background p-4 shadow-sm">
+                                        <div
+                                            key={item.id ?? `m-item-${index}`}
+                                            draggable
+                                            onDragStart={(e) => {
+                                                setDraggedIndex(index)
+                                                e.dataTransfer.effectAllowed = "move"
+                                            }}
+                                            onDragOver={(e) => {
+                                                e.preventDefault()
+                                                e.dataTransfer.dropEffect = "move"
+                                                if (dragOverIndex !== index) setDragOverIndex(index)
+                                            }}
+                                            onDrop={(e) => {
+                                                e.preventDefault()
+                                                if (draggedIndex !== null && draggedIndex !== index) {
+                                                    moveItem(draggedIndex, index)
+                                                }
+                                                setDraggedIndex(null)
+                                                setDragOverIndex(null)
+                                            }}
+                                            onDragEnd={() => {
+                                                setDraggedIndex(null)
+                                                setDragOverIndex(null)
+                                            }}
+                                            className={cn(
+                                                "rounded-xl border bg-background p-4 shadow-sm transition-all",
+                                                draggedIndex === index && "opacity-40 scale-[0.98]",
+                                                dragOverIndex === index && draggedIndex !== index && "border-primary ring-2 ring-primary/20"
+                                            )}
+                                        >
                                             <div className="mb-3 flex items-start justify-between gap-3">
-                                                <div className="min-w-0">
-                                                    <p className="text-xs font-semibold text-muted-foreground">#{index + 1}</p>
-                                                    <p className="break-words font-semibold text-foreground">{item.productName}</p>
+                                                <div className="flex items-start gap-2 min-w-0">
+                                                    <GripVertical className="h-5 w-5 text-muted-foreground shrink-0 cursor-grab active:cursor-grabbing mt-0.5" />
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-1.5 mb-1">
+                                                            <p className="text-xs font-semibold text-muted-foreground">#{index + 1}</p>
+                                                            <div className="flex items-center gap-0.5 ml-1">
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="outline"
+                                                                    size="icon"
+                                                                    className="h-6 w-6 text-muted-foreground disabled:opacity-20"
+                                                                    disabled={index === 0}
+                                                                    onClick={() => moveItem(index, index - 1)}
+                                                                    title="Geser ke atas"
+                                                                >
+                                                                    <ChevronUp className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="outline"
+                                                                    size="icon"
+                                                                    className="h-6 w-6 text-muted-foreground disabled:opacity-20"
+                                                                    disabled={index === items.length - 1}
+                                                                    onClick={() => moveItem(index, index + 1)}
+                                                                    title="Geser ke bawah"
+                                                                >
+                                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                            </div>
+                                                        </div>
+                                                        <p className="break-words font-semibold text-foreground">{item.productName}</p>
+                                                    </div>
                                                 </div>
                                                 <Button
                                                     variant="ghost"
@@ -1292,7 +1365,7 @@ export function SalesOrderForm({
                                 <Table>
                                     <TableHeader>
                                         <TableRow className="bg-muted/50">
-                                            <TableHead className="w-[50px]">#</TableHead>
+                                            <TableHead className="w-[85px]">#</TableHead>
                                             <TableHead>Name</TableHead>
                                             <TableHead className="w-[100px]">Quantity</TableHead>
                                             <TableHead className="w-[140px]">Unit Price</TableHead>
@@ -1316,8 +1389,66 @@ export function SalesOrderForm({
                                             items.map((item, index) => {
                                                 const lineSubtotal = item.quantity * item.unitPrice - item.discount + item.tax
                                                 return (
-                                                    <TableRow key={index}>
-                                                        <TableCell className="font-mono text-muted-foreground">{index + 1}</TableCell>
+                                                    <TableRow
+                                                        key={item.id ?? `d-item-${index}`}
+                                                        draggable
+                                                        onDragStart={(e) => {
+                                                            setDraggedIndex(index)
+                                                            e.dataTransfer.effectAllowed = "move"
+                                                        }}
+                                                        onDragOver={(e) => {
+                                                            e.preventDefault()
+                                                            e.dataTransfer.dropEffect = "move"
+                                                            if (dragOverIndex !== index) setDragOverIndex(index)
+                                                        }}
+                                                        onDrop={(e) => {
+                                                            e.preventDefault()
+                                                            if (draggedIndex !== null && draggedIndex !== index) {
+                                                                moveItem(draggedIndex, index)
+                                                            }
+                                                            setDraggedIndex(null)
+                                                            setDragOverIndex(null)
+                                                        }}
+                                                        onDragEnd={() => {
+                                                            setDraggedIndex(null)
+                                                            setDragOverIndex(null)
+                                                        }}
+                                                        className={cn(
+                                                            "transition-colors",
+                                                            draggedIndex === index && "opacity-40 bg-muted/40",
+                                                            dragOverIndex === index && draggedIndex !== index && "border-t-2 border-t-primary bg-primary/5"
+                                                        )}
+                                                    >
+                                                        <TableCell className="p-2">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <GripVertical className="h-4 w-4 text-muted-foreground shrink-0 cursor-grab active:cursor-grabbing hover:text-foreground" />
+                                                                <span className="font-mono text-xs text-muted-foreground w-4 text-center">{index + 1}</span>
+                                                                <div className="flex flex-col -space-y-1">
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        className="h-4 w-4 text-muted-foreground hover:text-foreground p-0 disabled:opacity-20"
+                                                                        disabled={index === 0}
+                                                                        onClick={() => moveItem(index, index - 1)}
+                                                                        title="Geser ke atas"
+                                                                    >
+                                                                        <ChevronUp className="h-3.5 w-3.5" />
+                                                                    </Button>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        className="h-4 w-4 text-muted-foreground hover:text-foreground p-0 disabled:opacity-20"
+                                                                        disabled={index === items.length - 1}
+                                                                        onClick={() => moveItem(index, index + 1)}
+                                                                        title="Geser ke bawah"
+                                                                    >
+                                                                        <ChevronDown className="h-3.5 w-3.5" />
+                                                                    </Button>
+                                                                </div>
+                                                            </div>
+                                                        </TableCell>
                                                         <TableCell className="font-medium">{item.productName}</TableCell>
                                                         <TableCell>
                                                             <Input

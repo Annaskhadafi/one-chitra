@@ -381,12 +381,15 @@ async function readDeliveries(limit?: number) {
                 with: {
                     customer: true,
                     warehouse: true,
-                    items: true,
+                    items: {
+                        orderBy: (soItems, { asc }) => [asc(soItems.itemOrder), asc(soItems.id)],
+                    },
                 },
             },
             warehouse: true,
             createdByUser: true,
             items: {
+                orderBy: (deliveryItems, { asc }) => [asc(deliveryItems.itemOrder), asc(deliveryItems.id)],
                 with: {
                     product: true,
                 },
@@ -415,12 +418,15 @@ export async function getDoMonitoringDeliveries() {
             salesOrder: {
                 with: {
                     customer: true,
-                    items: true,
+                    items: {
+                        orderBy: (soItems, { asc }) => [asc(soItems.itemOrder), asc(soItems.id)],
+                    },
                 },
             },
             warehouse: true,
             createdByUser: true,
             items: {
+                orderBy: (deliveryItems, { asc }) => [asc(deliveryItems.itemOrder), asc(deliveryItems.id)],
                 with: {
                     product: true,
                 },
@@ -482,6 +488,7 @@ export async function getDeliveryItemsFlat() {
             warehouse: true,
             createdByUser: true,
             items: {
+                orderBy: (deliveryItems, { asc }) => [asc(deliveryItems.itemOrder), asc(deliveryItems.id)],
                 with: { product: true },
             },
         },
@@ -544,6 +551,7 @@ export async function getDelivery(id: number) {
             warehouse: true,
             createdByUser: true,
             items: {
+                orderBy: (deliveryItems, { asc }) => [asc(deliveryItems.itemOrder), asc(deliveryItems.id)],
                 with: {
                     product: true,
                     salesOrderItem: true,
@@ -797,13 +805,14 @@ export async function createDelivery(data: z.infer<typeof deliverySchema>) {
 
                 console.log("[CREATE DELIVERY] Inserting items...")
                 await tx.insert(deliveryItems)
-                    .values(mergedItems.map(item => ({
+                    .values(mergedItems.map((item, idx) => ({
                         deliveryId: newDelivery.id,
                         salesOrderItemId: item.salesOrderItemId || null,
                         productId: item.productId,
                         orderedQuantity: item.orderedQuantity,
                         deliveredQuantity: item.deliveredQuantity,
                         serialNumbers: item.serialNumbers || null,
+                        itemOrder: item.itemOrder ?? idx,
                     })))
 
                 console.log("[CREATE DELIVERY] Items inserted")
@@ -1131,13 +1140,14 @@ export async function updateDelivery(id: number, data: z.infer<typeof deliverySc
 
             if (mergedNewItems.length > 0) {
                 await tx.insert(deliveryItems)
-                    .values(mergedNewItems.map(item => ({
+                    .values(mergedNewItems.map((item, idx) => ({
                         deliveryId: id,
                         salesOrderItemId: item.salesOrderItemId || null,
                         productId: item.productId,
                         orderedQuantity: item.orderedQuantity,
                         deliveredQuantity: item.deliveredQuantity,
                         serialNumbers: item.serialNumbers || null,
+                        itemOrder: item.itemOrder ?? idx,
                     })))
 
                 // Apply new stock deduction if now committed (not cancelled)

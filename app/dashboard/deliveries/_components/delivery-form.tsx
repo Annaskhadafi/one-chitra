@@ -59,7 +59,8 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { toast } from "sonner"
-import { ArrowLeft, Save, ChevronsUpDown, Check, Package, Truck, MapPin, CheckCircle2, AlertTriangle, XCircle, Plus, Info, Eye, X, Search, Loader2, RefreshCcw, BarChart3, TrendingDown, AlertCircle, Copy, ClipboardPaste, RadioTower } from "lucide-react"
+import { ArrowLeft, Save, ChevronsUpDown, Check, Package, Truck, MapPin, CheckCircle2, AlertTriangle, XCircle, Plus, Info, Eye, X, Search, Loader2, RefreshCcw, BarChart3, TrendingDown, AlertCircle, Copy, ClipboardPaste, RadioTower, GripVertical, ChevronUp, ChevronDown, Pencil } from "lucide-react"
+import { getProductsForQuotation } from "@/app/actions/product"
 import Link from "next/link"
 import { cn, formatCurrency } from "@/lib/utils"
 import type { Product, Warehouse, Customer } from "@/lib/types"
@@ -106,6 +107,7 @@ interface DeliveryFormItem {
     remainingQuantity: number
     deliveredQuantity: number
     serialNumbers: string[]
+    itemOrder?: number
 }
 
 type StockListItem = Awaited<ReturnType<typeof getStocks>>[number]
@@ -200,6 +202,7 @@ interface DeliveryFormProps {
         }[]
     }
     defaultSalesOrderId?: number
+    availableProducts?: Product[]
 }
 
 const DELIVERY_FORM_DRAFT_KEY = "delivery-form-draft-v1"
@@ -250,7 +253,7 @@ function isStaleServerActionError(error: unknown) {
     return message.includes("UnrecognizedActionError") || message.includes("was not found on the server")
 }
 
-export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSalesOrderId }: DeliveryFormProps) {
+export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSalesOrderId, availableProducts }: DeliveryFormProps) {
     const router = useRouter()
     const isEdit = !!initialData
     const { hasResourcePermission } = usePermissions()
@@ -364,7 +367,7 @@ export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSale
     // Items
     const [items, setItems] = useState<DeliveryFormItem[]>(() => {
         if (initialData?.items) {
-            return initialData.items.map(item => ({
+            return initialData.items.map((item, idx) => ({
                 salesOrderItemId: item.salesOrderItemId || 0,
                 productId: item.productId,
                 productName: item.product?.materialDescription || item.product?.materialNumber || "",
@@ -373,12 +376,13 @@ export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSale
                 remainingQuantity: item.orderedQuantity, // logic slightly off here for edit mode but OK for now
                 deliveredQuantity: item.deliveredQuantity,
                 serialNumbers: item.serialNumbers || [],
+                itemOrder: ("itemOrder" in item && typeof item.itemOrder === "number") ? item.itemOrder : idx,
             }))
         }
         if (defaultSO) {
             return defaultSO.items
                 .filter(item => item.remainingQuantity > 0)
-                .map(item => ({
+                .map((item, idx) => ({
                     salesOrderItemId: item.id,
                     productId: item.productId,
                     productName: item.product?.materialDescription || item.product?.materialNumber || "",
@@ -387,6 +391,7 @@ export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSale
                     remainingQuantity: item.remainingQuantity,
                     deliveredQuantity: item.remainingQuantity,
                     serialNumbers: item.product?.category === "TYRE" ? Array(item.remainingQuantity).fill("") : [],
+                    itemOrder: idx,
                 }))
         }
         return []
@@ -745,6 +750,89 @@ export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSale
         }
     }, [])
 
+    // Reordering state & handler
+    const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
+    const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
+
+    const moveItem = useCallback((fromIndex: number, toIndex: number) => {
+        if (toIndex < 0 || toIndex >= items.length || fromIndex === toIndex) return
+        setItems(prev => {
+            const next = [...prev]
+            const [moved] = next.splice(fromIndex, 1)
+            next.splice(toIndex, 0, moved)
+            return next
+        })
+    }, [items.length])
+
+    // Material Number Change State & Dialog
+    const [changeProductItemIdx, setChangeProductItemIdx] = useState<number | null>(null)
+    const [productSearchQuery, setProductSearchQuery] = useState("")
+    const [fallbackProducts, setFallbackProducts] = useState<Product[]>([])
+
+    useEffect(() => {
+        if ((!availableProducts || availableProducts.length === 0) && changeProductItemIdx !== null) {
+            getProductsForQuotation().then(prods => {
+                if (prods && prods.length > 0) {
+                    setFallbackProducts(prods as Product[])
+                }
+            })
+        }
+    }, [availableProducts, changeProductItemIdx])
+
+    const allProductsList = useMemo(() => {
+        return (availableProducts && availableProducts.length > 0) ? availableProducts : fallbackProducts
+    }, [availableProducts, fallbackProducts])
+
+    const filteredAvailableProducts = useMemo(() => {
+        if (!productSearchQuery.trim()) {
+            return allProductsList
+        }
+        const q = productSearchQuery.toLowerCase()
+        return allProductsList.filter(p =>
+            (p.materialNumber && p.materialNumber.toLowerCase().includes(q)) ||
+            (p.oldMaterialNo && p.oldMaterialNo.toLowerCase().includes(q)) ||
+            (p.materialDescription && p.materialDescription.toLowerCase().includes(q))
+        )
+    }, [allProductsList, productSearchQuery])
+
+    const handleSelectNewProduct = useCallback((newProduct: {
+        id: number
+        materialNumber: string
+        materialDescription?: string | null
+        category?: string | null
+    }) => {
+        if (changeProductItemIdx === null) return
+
+        setItems(prev => prev.map((item, i) => {
+            if (i !== changeProductItemIdx) return item
+
+            const newCategory = newProduct.category || ""
+            const isTyre = newCategory === "TYRE"
+            let newSerialNumbers = item.serialNumbers
+            if (isTyre && (!newSerialNumbers || newSerialNumbers.length !== item.deliveredQuantity)) {
+                newSerialNumbers = Array(item.deliveredQuantity).fill("")
+            } else if (!isTyre) {
+                newSerialNumbers = []
+            }
+
+            const matchingSoItem = selectedSO?.items.find(soItem => soItem.productId === newProduct.id)
+
+            return {
+                ...item,
+                productId: newProduct.id,
+                productName: newProduct.materialDescription || newProduct.materialNumber || `Product #${newProduct.id}`,
+                productCategory: newCategory,
+                salesOrderItemId: matchingSoItem ? matchingSoItem.id : item.salesOrderItemId,
+                serialNumbers: newSerialNumbers,
+            }
+        }))
+
+        setStockResults([])
+        setChangeProductItemIdx(null)
+        setProductSearchQuery("")
+        toast.success(`Material Number berhasil diubah ke ${newProduct.materialNumber}!`)
+    }, [changeProductItemIdx, selectedSO])
+
     const updateSN = useCallback((itemIndex: number, snIndex: number, value: string) => {
         setItems(prev => prev.map((item, i) => {
             if (i !== itemIndex) return item
@@ -1052,12 +1140,13 @@ export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSale
             warehouseToId: isVhsConsignmentCategory(selectedSO?.categoryPo) ? warehouseToId : null,
             shippingAddress: shippingAddress || undefined,
             notes: notes || undefined,
-            items: items.filter(item => item.deliveredQuantity > 0).map(item => ({
+            items: items.filter(item => item.deliveredQuantity > 0).map((item, index) => ({
                 salesOrderItemId: item.salesOrderItemId || undefined,
                 productId: item.productId,
                 orderedQuantity: item.orderedQuantity,
                 deliveredQuantity: item.deliveredQuantity,
                 serialNumbers: item.productCategory === "TYRE" ? item.serialNumbers : undefined,
+                itemOrder: index,
             })),
         }
 
@@ -1450,25 +1539,101 @@ export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSale
                                         const readyWarehouses = getReadyStockWarehouses(stock)
 
                                         return (
-                                            <div key={idx} className="flex flex-col p-4 sm:px-6 md:py-6 gap-5 group hover:bg-slate-50/50 dark:hover:bg-slate-900/50 transition-colors">
+                                            <div
+                                                key={`delivery-item-${idx}-${item.productId}`}
+                                                draggable
+                                                onDragStart={(e) => {
+                                                    setDraggedIndex(idx)
+                                                    e.dataTransfer.effectAllowed = "move"
+                                                }}
+                                                onDragOver={(e) => {
+                                                    e.preventDefault()
+                                                    e.dataTransfer.dropEffect = "move"
+                                                    if (dragOverIndex !== idx) setDragOverIndex(idx)
+                                                }}
+                                                onDrop={(e) => {
+                                                    e.preventDefault()
+                                                    if (draggedIndex !== null && draggedIndex !== idx) {
+                                                        moveItem(draggedIndex, idx)
+                                                    }
+                                                    setDraggedIndex(null)
+                                                    setDragOverIndex(null)
+                                                }}
+                                                onDragEnd={() => {
+                                                    setDraggedIndex(null)
+                                                    setDragOverIndex(null)
+                                                }}
+                                                className={cn(
+                                                    "flex flex-col p-4 sm:px-6 md:py-6 gap-5 group hover:bg-slate-50/50 dark:hover:bg-slate-900/50 transition-colors",
+                                                    draggedIndex === idx && "opacity-40 bg-muted/40",
+                                                    dragOverIndex === idx && draggedIndex !== idx && "border-t-2 border-t-primary bg-primary/5"
+                                                )}
+                                            >
                                                 
                                                 {/* TOP SECTION: Info, Quantities, Stock */}
                                                 <div className="flex flex-col lg:flex-row gap-5 lg:gap-8 items-start lg:items-center">
                                                     
-                                                    {/* 1. Product Info */}
-                                                    <div className="flex-1 flex flex-col gap-2.5 w-full lg:w-auto">
-                                                        <span className="font-semibold text-base sm:text-lg leading-tight break-words text-gray-900 dark:text-gray-100">
-                                                            {item.productName}
-                                                        </span>
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <Badge variant="secondary" className="text-[10px] sm:text-xs h-6 px-2">
-                                                                {item.productCategory}
-                                                            </Badge>
-                                                            {isTyre && (
-                                                                <Badge variant="outline" className="text-[10px] sm:text-xs h-6 px-2 border-orange-200 text-orange-700 bg-orange-50 dark:bg-orange-950/30">
-                                                                    Serial No. Required
+                                                    {/* 1. Product Info & Reorder Controls */}
+                                                    <div className="flex-1 flex items-start gap-3 w-full lg:w-auto">
+                                                        {/* Drag Handle & Up/Down Buttons */}
+                                                        <div className="flex items-center gap-1 shrink-0 pt-1">
+                                                            <GripVertical className="h-5 w-5 text-muted-foreground cursor-grab active:cursor-grabbing hover:text-foreground shrink-0" />
+                                                            <span className="font-mono text-xs text-muted-foreground w-5 text-center font-bold">#{idx + 1}</span>
+                                                            <div className="flex flex-col -space-y-1">
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="icon"
+                                                                    className="h-4 w-4 text-muted-foreground hover:text-foreground p-0 disabled:opacity-20"
+                                                                    disabled={idx === 0}
+                                                                    onClick={() => moveItem(idx, idx - 1)}
+                                                                    title="Geser ke atas"
+                                                                >
+                                                                    <ChevronUp className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="icon"
+                                                                    className="h-4 w-4 text-muted-foreground hover:text-foreground p-0 disabled:opacity-20"
+                                                                    disabled={idx === items.length - 1}
+                                                                    onClick={() => moveItem(idx, idx + 1)}
+                                                                    title="Geser ke bawah"
+                                                                >
+                                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="flex-1 flex flex-col gap-2.5 min-w-0">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <span className="font-semibold text-base sm:text-lg leading-tight break-words text-gray-900 dark:text-gray-100">
+                                                                    {item.productName}
+                                                                </span>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    className="h-6 text-xs px-2 gap-1 border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+                                                                    onClick={() => {
+                                                                        setChangeProductItemIdx(idx)
+                                                                        setProductSearchQuery("")
+                                                                    }}
+                                                                >
+                                                                    <Pencil className="h-3 w-3" />
+                                                                    Ganti Material
+                                                                </Button>
+                                                            </div>
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <Badge variant="secondary" className="text-[10px] sm:text-xs h-6 px-2">
+                                                                    {item.productCategory}
                                                                 </Badge>
-                                                            )}
+                                                                {isTyre && (
+                                                                    <Badge variant="outline" className="text-[10px] sm:text-xs h-6 px-2 border-orange-200 text-orange-700 bg-orange-50 dark:bg-orange-950/30">
+                                                                        Serial No. Required
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
                                                         </div>
                                                     </div>
 
@@ -2411,6 +2576,98 @@ export function DeliveryForm({ salesOrders, warehouses, initialData, defaultSale
                     </Card>
                 </div >
             </div >
+
+            {/* Dialog Ganti Material Number (Produk) */}
+            <Dialog open={changeProductItemIdx !== null} onOpenChange={(open) => !open && setChangeProductItemIdx(null)}>
+                <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col p-6">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-lg">
+                            <RefreshCcw className="h-5 w-5 text-blue-600" />
+                            Ganti Material Number (Produk)
+                        </DialogTitle>
+                        <DialogDescription>
+                            Pilih Material Number baru untuk item ini. Perubahan akan otomatis merekonsiliasi mutasi stok saat formulir disimpan.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    {changeProductItemIdx !== null && items[changeProductItemIdx] && (
+                        <div className="space-y-4 my-2 flex-1 flex flex-col min-h-0">
+                            <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-lg text-sm">
+                                <span className="text-muted-foreground">Material Saat Ini: </span>
+                                <strong className="text-foreground">{items[changeProductItemIdx].productName}</strong>
+                                <Badge variant="outline" className="ml-2 text-xs">
+                                    {items[changeProductItemIdx].productCategory}
+                                </Badge>
+                            </div>
+
+                            <div className="relative">
+                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                                <Input
+                                    placeholder="Cari Material Number, Old Mat No, atau Deskripsi..."
+                                    value={productSearchQuery}
+                                    onChange={(e) => setProductSearchQuery(e.target.value)}
+                                    className="pl-9"
+                                    autoFocus
+                                />
+                            </div>
+
+                            <div className="flex-1 overflow-y-auto max-h-[380px] border rounded-lg divide-y scrollbar-thin">
+                                {filteredAvailableProducts.slice(0, 50).map((prod) => (
+                                    <div
+                                        key={prod.id}
+                                        className={cn(
+                                            "p-3 hover:bg-blue-50 dark:hover:bg-blue-950/30 flex items-center justify-between gap-4 transition-colors cursor-pointer",
+                                            items[changeProductItemIdx].productId === prod.id && "bg-blue-50/70 dark:bg-blue-950/40"
+                                        )}
+                                        onClick={() => handleSelectNewProduct(prod)}
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-2 mb-1">
+                                                <span className="font-mono font-bold text-sm text-blue-700 dark:text-blue-400">
+                                                    {prod.materialNumber}
+                                                </span>
+                                                {prod.oldMaterialNo && (
+                                                    <span className="text-xs text-muted-foreground font-mono">
+                                                        ({prod.oldMaterialNo})
+                                                    </span>
+                                                )}
+                                                <Badge variant="secondary" className="text-[10px]">
+                                                    {prod.category || "-"}
+                                                </Badge>
+                                            </div>
+                                            <p className="text-xs text-muted-foreground truncate" title={prod.materialDescription || ""}>
+                                                {prod.materialDescription || "-"}
+                                            </p>
+                                        </div>
+                                        <Button
+                                            size="sm"
+                                            variant={items[changeProductItemIdx].productId === prod.id ? "secondary" : "default"}
+                                            className="shrink-0 text-xs h-8"
+                                            onClick={(e) => {
+                                                e.stopPropagation()
+                                                handleSelectNewProduct(prod)
+                                            }}
+                                        >
+                                            {items[changeProductItemIdx].productId === prod.id ? "Saat Ini" : "Pilih"}
+                                        </Button>
+                                    </div>
+                                ))}
+                                {filteredAvailableProducts.length === 0 && (
+                                    <div className="p-8 text-center text-muted-foreground text-sm">
+                                        Tidak ada produk yang cocok dengan pencarian "{productSearchQuery}"
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    <DialogFooter className="mt-2">
+                        <Button variant="outline" onClick={() => setChangeProductItemIdx(null)}>
+                            Batal
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             {/* Alternative Product Selection Dialog */}
             <Dialog open={!!selectedAlternative} onOpenChange={(open) => !open && setSelectedAlternative(null)}>

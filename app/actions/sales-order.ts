@@ -2,7 +2,7 @@
 
 import { db } from "@/db"
 import { salesOrders, salesOrderItems, stockLevels, deliveries, deliveryItems, stockTransfers, user, warehouses, products } from "@/db/schema"
-import { eq, desc, inArray, sql, and, isNotNull, like } from "drizzle-orm"
+import { eq, desc, asc, inArray, sql, and, isNotNull, like } from "drizzle-orm"
 import { revalidatePath, unstable_noStore as noStore } from "next/cache"
 import { z } from "zod"
 import { salesOrderSchema } from "@/lib/schemas"
@@ -253,6 +253,7 @@ export async function getSalesOrders() {
     // 2. Batch fetch all sales order items with products in ONE query
     const allItems = await db.query.salesOrderItems.findMany({
         where: inArray(salesOrderItems.salesOrderId, orderIds),
+        orderBy: [asc(salesOrderItems.itemOrder), asc(salesOrderItems.id)],
         with: {
             product: true,
         },
@@ -466,6 +467,7 @@ export async function getSalesOrder(id: number) {
     // Fetch items with products separately
     const items = await db.query.salesOrderItems.findMany({
         where: eq(salesOrderItems.salesOrderId, id),
+        orderBy: [asc(salesOrderItems.itemOrder), asc(salesOrderItems.id)],
         with: {
             product: true,
         },
@@ -558,13 +560,14 @@ export async function createSalesOrder(data: z.infer<typeof salesOrderSchema>) {
 
             if (data.items.length > 0) {
                 await tx.insert(salesOrderItems)
-                    .values(data.items.map(item => ({
+                    .values(data.items.map((item, idx) => ({
                         salesOrderId: newOrder.id,
                         productId: item.productId,
                         quantity: item.quantity,
                         unitPrice: String(item.unitPrice),
                         discount: String(item.discount),
                         tax: String(item.tax),
+                        itemOrder: item.itemOrder ?? idx,
                     })))
 
                 // Book stock if warehouse is selected
@@ -807,16 +810,20 @@ export async function updateSalesOrder(id: number, data: z.infer<typeof salesOrd
             }
 
             // Update existing items
-            for (const item of itemsToUpdate) {
-                await tx.update(salesOrderItems)
-                    .set({
-                        productId: item.productId,
-                        quantity: item.quantity,
-                        unitPrice: item.unitPrice.toString(),
-                        discount: item.discount.toString(),
-                        tax: item.tax.toString(),
-                    })
-                    .where(eq(salesOrderItems.id, item.id!))
+            for (let idx = 0; idx < data.items.length; idx++) {
+                const item = data.items[idx]
+                if (item.id) {
+                    await tx.update(salesOrderItems)
+                        .set({
+                            productId: item.productId,
+                            quantity: item.quantity,
+                            unitPrice: item.unitPrice.toString(),
+                            discount: item.discount.toString(),
+                            tax: item.tax.toString(),
+                            itemOrder: item.itemOrder ?? idx,
+                        })
+                        .where(eq(salesOrderItems.id, item.id))
+                }
             }
 
             // Insert new items
@@ -829,6 +836,7 @@ export async function updateSalesOrder(id: number, data: z.infer<typeof salesOrd
                         unitPrice: String(item.unitPrice),
                         discount: String(item.discount),
                         tax: String(item.tax),
+                        itemOrder: item.itemOrder ?? data.items.indexOf(item),
                     })))
             }
 

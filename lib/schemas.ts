@@ -75,6 +75,7 @@ export const salesOrderItemSchema = z.object({
     unitPrice: z.number().min(0, "Unit price must be >= 0"),
     discount: z.number().min(0).default(0),
     tax: z.number().min(0).default(0),
+    itemOrder: z.number().optional(),
 })
 
 export const salesOrderSchema = z.object({
@@ -103,6 +104,7 @@ export const deliveryItemSchema = z.object({
     orderedQuantity: z.number().min(0).default(0),
     deliveredQuantity: z.number().min(0, "Delivered quantity must be at least 0"),
     serialNumbers: z.array(z.string()).optional(),
+    itemOrder: z.number().optional(),
 })
 
 export const deliverySchema = z.object({

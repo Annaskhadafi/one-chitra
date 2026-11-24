@@ -1,5 +1,6 @@
 import { getDelivery, getSalesOrdersForDelivery } from "@/app/actions/delivery"
 import { getWarehouses } from "@/app/actions/warehouse"
+import { getProductsForQuotation } from "@/app/actions/product"
 import { DeliveryForm } from "../_components/delivery-form"
 import { notFound } from "next/navigation"
 
@@ -10,6 +11,7 @@ export default async function EditDeliveryPage({ params }: { params: Promise<{ i
     if (!delivery) return notFound()
 
     const salesOrders = await getSalesOrdersForDelivery()
+    const products = await getProductsForQuotation()
     const hasCurrentSalesOrder = salesOrders.some((order) => order.id === delivery.salesOrderId)
     const salesOrdersForForm = hasCurrentSalesOrder
         ? salesOrders
@@ -36,6 +38,7 @@ export default async function EditDeliveryPage({ params }: { params: Promise<{ i
             <DeliveryForm
                 salesOrders={salesOrdersForForm as Parameters<typeof DeliveryForm>[0]["salesOrders"]}
                 warehouses={warehouses}
+                availableProducts={products}
                 initialData={delivery as Parameters<typeof DeliveryForm>[0]["initialData"]}
             />
         </div>

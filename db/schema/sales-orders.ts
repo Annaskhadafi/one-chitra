@@ -68,6 +68,7 @@ export const salesOrderItems = pgTable("sales_order_items", {
     unitPrice: numeric("unit_price", { precision: 12, scale: 2 }).default("0").notNull(),
     discount: numeric("discount", { precision: 12, scale: 2 }).default("0").notNull(),
     tax: numeric("tax", { precision: 12, scale: 2 }).default("0").notNull(),
+    itemOrder: integer("item_order").default(0).notNull(),
 }, (table) => ({
     salesOrderIdIdx: index("sales_order_items_sales_order_id_idx").on(table.salesOrderId),
     productIdIdx: index("sales_order_items_product_id_idx").on(table.productId),
