@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import {
     Dialog,
     DialogContent,
@@ -9,16 +10,21 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Package, Eye } from "lucide-react"
+import { Package, Eye, Pencil } from "lucide-react"
 import { type Product } from "@/lib/types"
+import { resolveUploadDocumentUrl } from "@/lib/upload-url"
+import { ProductDialog } from "./product-dialog"
 
 interface ProductDetailProps {
     product: Product
     manualRate: number
     trigger?: React.ReactNode
+    canEdit?: boolean
+    onSuccess?: () => void
 }
 
-export function ProductDetail({ product, manualRate, trigger }: ProductDetailProps) {
+export function ProductDetail({ product, manualRate, trigger, canEdit = false, onSuccess }: ProductDetailProps) {
+    const [open, setOpen] = useState(false)
     const costSap = Number(product.costSap || 0)
     const costIdr = costSap * manualRate
 
@@ -30,7 +36,7 @@ export function ProductDetail({ product, manualRate, trigger }: ProductDetailPro
     }
 
     return (
-        <Dialog>
+        <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
                 {trigger || (
                     <Button variant="ghost" size="icon">
@@ -38,16 +44,31 @@ export function ProductDetail({ product, manualRate, trigger }: ProductDetailPro
                     </Button>
                 )}
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[600px]">
-                <DialogHeader>
+            <DialogContent className="sm:max-w-[700px]">
+                <DialogHeader className="flex flex-row items-center justify-between space-y-0 pr-8">
                     <DialogTitle>Product Details</DialogTitle>
+                    {canEdit && (
+                        <ProductDialog
+                            product={product}
+                            onSuccess={() => {
+                                setOpen(false)
+                                onSuccess?.()
+                            }}
+                            trigger={
+                                <Button variant="outline" size="sm" className="gap-1.5">
+                                    <Pencil className="h-3.5 w-3.5" />
+                                    Edit Product
+                                </Button>
+                            }
+                        />
+                    )}
                 </DialogHeader>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 py-4">
                     <div className="space-y-4">
                         {product.imageUrl ? (
                             <div className="aspect-square rounded-lg overflow-hidden border flex items-center justify-center bg-muted/30">
                                 <img
-                                    src={product.imageUrl}
+                                    src={resolveUploadDocumentUrl(product.imageUrl) || product.imageUrl}
                                     alt={product.materialNumber}
                                     className="w-full h-full object-cover"
                                     onError={(e) => {
@@ -98,7 +119,7 @@ export function ProductDetail({ product, manualRate, trigger }: ProductDetailPro
                         </div>
                         <div>
                             <label className="text-sm font-medium text-muted-foreground">Old Material No</label>
-                            <p className="font-medium">{product.oldMaterialNo || "-"}</p>
+                            <p className="font-medium font-mono text-slate-700 dark:text-slate-300">{product.oldMaterialNo || "-"}</p>
                         </div>
                         <div>
                             <label className="text-sm font-medium text-muted-foreground">Description</label>

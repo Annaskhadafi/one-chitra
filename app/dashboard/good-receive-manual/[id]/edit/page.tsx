@@ -1,3 +1,4 @@
+import { unstable_noStore as noStore } from "next/cache"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { ArrowLeft, PencilLine } from "lucide-react"
@@ -12,7 +13,10 @@ type EditGoodReceiveManualPageProps = {
     }>
 }
 
+export const dynamic = "force-dynamic"
+
 export default async function EditGoodReceiveManualPage({ params }: EditGoodReceiveManualPageProps) {
+    noStore()
     const { id } = await params
     const recordId = Number(id)
 

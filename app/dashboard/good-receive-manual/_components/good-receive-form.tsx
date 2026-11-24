@@ -164,9 +164,10 @@ export function GoodReceiveForm({
         const currentItemMap = new Map(currentItems.map((item) => [item.poItem, item]))
         const nextItems = availableLines.map((line) => {
             const currentItem = currentItemMap.get(line.poItem)
+            const matchedProduct = line.productId ? productMap.get(line.productId) : undefined
             return {
                 poItem: line.poItem,
-                materialNumber: line.materialNumber,
+                materialNumber: matchedProduct?.materialNumber || line.materialNumber,
                 productId: line.productId ?? 0,
                 poQty: line.poQty,
                 openQty: line.openQty,
@@ -633,7 +634,17 @@ export function GoodReceiveForm({
                                                         </p>
                                                         <div className="mt-1 text-sm text-muted-foreground break-words">
                                                             {selectedProduct
-                                                                ? `${selectedProduct.materialNumber} - ${selectedProduct.materialDescription ?? "-"}`
+                                                                ? (
+                                                                    <div>
+                                                                        <span className="font-semibold text-foreground">{selectedProduct.materialNumber}</span>
+                                                                        <span className="text-muted-foreground"> - {selectedProduct.materialDescription ?? "-"}</span>
+                                                                        {selectedProduct.oldMaterialNo && (
+                                                                            <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
+                                                                                Old: {selectedProduct.oldMaterialNo}
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                )
                                                                 : selectedLine
                                                                     ? (
                                                                         <div className="space-y-2">
@@ -783,7 +794,17 @@ export function GoodReceiveForm({
                                                     </TableCell>
                                                     <TableCell className="text-sm text-muted-foreground">
                                                         {selectedProduct
-                                                            ? `${selectedProduct.materialNumber} - ${selectedProduct.materialDescription ?? "-"}`
+                                                            ? (
+                                                                <div>
+                                                                    <div className="font-medium text-foreground">{selectedProduct.materialNumber}</div>
+                                                                    <div className="text-xs text-muted-foreground">{selectedProduct.materialDescription ?? "-"}</div>
+                                                                    {selectedProduct.oldMaterialNo && (
+                                                                        <div className="text-[11px] font-mono text-muted-foreground mt-0.5">
+                                                                            Old: {selectedProduct.oldMaterialNo}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            )
                                                             : selectedLine
                                                                 ? (
                                                                     <div className="space-y-2">

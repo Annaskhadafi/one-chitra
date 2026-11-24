@@ -1,3 +1,4 @@
+import { unstable_noStore as noStore } from "next/cache";
 import { GoodReceiveForm } from "../_components/good-receive-form";
 import { getWarehouseOptions } from "@/app/actions/warehouse";
 import { getGoodReceiveManualNotificationTargets, getManualGoodReceivePoOptions } from "@/app/actions/good-receive-manual";
@@ -6,7 +7,10 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, ClipboardCheck } from "lucide-react";
 import Link from "next/link";
 
+export const dynamic = "force-dynamic";
+
 export default async function CreateGoodReceiveManualPage() {
+    noStore();
     const [warehouses, poOptionsResult, notificationTargets, products] = await Promise.all([
         getWarehouseOptions(),
         getManualGoodReceivePoOptions(),

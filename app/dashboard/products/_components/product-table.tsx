@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { deleteProduct, bulkDeleteProducts, bulkUpdateProductCategory, getProducts, syncProductCostSapFromStockSapNew } from "@/app/actions/product"
 import { getSetting, updateSetting, getRealtimeExchangeRate } from "@/app/actions/settings"
 import { type Product } from "@/lib/types"
+import { resolveUploadDocumentUrl } from "@/lib/upload-url"
 import { ProductDialog } from "./product-dialog"
 import { ProductDetail } from "./product-detail"
 import { ProductCSVUpload } from "./product-table-csv"
@@ -91,7 +92,7 @@ function ImagePreview({ imageUrl, alt }: { imageUrl: string; alt: string }) {
             <DialogTrigger asChild>
                 <div className="w-10 h-10 rounded overflow-hidden border cursor-pointer hover:opacity-80 transition-opacity flex items-center justify-center bg-muted/30">
                     <img
-                        src={imageUrl}
+                        src={resolveUploadDocumentUrl(imageUrl) || imageUrl}
                         alt={alt}
                         className="w-full h-full object-cover"
                         onError={handleError}
@@ -99,7 +100,7 @@ function ImagePreview({ imageUrl, alt }: { imageUrl: string; alt: string }) {
                 </div>
             </DialogTrigger>
             <DialogContent className="max-w-3xl justify-center flex bg-transparent border-none shadow-none p-0">
-                <img src={imageUrl} alt={alt} className="max-w-full max-h-[80vh] rounded-lg shadow-2xl" />
+                <img src={resolveUploadDocumentUrl(imageUrl) || imageUrl} alt={alt} className="max-w-full max-h-[80vh] rounded-lg shadow-2xl" />
             </DialogContent>
         </Dialog>
     )
@@ -369,7 +370,12 @@ export function ProductTable({ data: initialData }: ProductTableProps) {
                 const item = row.original
                 return (
                     <div className="flex justify-end gap-2">
-                        <ProductDetail product={item} manualRate={manualRate} />
+                        <ProductDetail
+                            product={item}
+                            manualRate={manualRate}
+                            canEdit={canEdit}
+                            onSuccess={() => queryClient.invalidateQueries({ queryKey: ["products"] })}
+                        />
                         {canEdit && (
                             <ProductDialog
                                 product={item}

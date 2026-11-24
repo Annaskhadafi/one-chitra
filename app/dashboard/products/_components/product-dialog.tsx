@@ -36,6 +36,7 @@ import { getWarehouses } from "@/app/actions/warehouse"
 import { Plus, X } from "lucide-react"
 import { productSchema } from "@/lib/schemas"
 import { Product } from "@/lib/types"
+import { resolveUploadDocumentUrl } from "@/lib/upload-url"
 
 type ProductFormValues = z.infer<typeof productSchema>
 
@@ -225,7 +226,7 @@ export function ProductDialog({ product, initialValues, trigger, onSuccess }: Pr
                                 <FormItem>
                                     <FormLabel>Material Number</FormLabel>
                                     <FormControl>
-                                        <Input {...field} placeholder="P001" disabled={isEdit || isLoading} />
+                                        <Input {...field} placeholder="P001" disabled={isLoading} />
                                     </FormControl>
                                     <FormMessage />
                                 </FormItem>
@@ -362,7 +363,7 @@ export function ProductDialog({ product, initialValues, trigger, onSuccess }: Pr
                             />
                             {form.watch("imageUrl") && (
                                 <div className="relative w-24 h-24 border rounded overflow-hidden group">
-                                    <img src={form.watch("imageUrl")} alt="Preview" className="w-full h-full object-cover" />
+                                    <img src={resolveUploadDocumentUrl(form.watch("imageUrl")) || form.watch("imageUrl")} alt="Preview" className="w-full h-full object-cover" />
                                     <button
                                         type="button"
                                         onClick={() => form.setValue("imageUrl", "")}

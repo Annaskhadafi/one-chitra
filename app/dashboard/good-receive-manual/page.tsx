@@ -1,3 +1,4 @@
+import { unstable_noStore as noStore } from "next/cache";
 import { db } from "@/db";
 import { goodReceiveManual } from "@/db/schema";
 import { goodReceiveManualItems } from "@/db/schema/good-receive-manual";
@@ -14,7 +15,10 @@ import { CheckCircle2, Clock3, Inbox, Plus } from "lucide-react";
 import Link from "next/link";
 import { GoodReceiveManualTable } from "./_components/good-receive-manual-table";
 
+export const dynamic = "force-dynamic";
+
 export default async function GoodReceiveManualPage() {
+    noStore();
     const [headerRows, detailRows] = await Promise.all([
         db
             .select({

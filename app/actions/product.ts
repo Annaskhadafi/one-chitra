@@ -1,9 +1,9 @@
 "use server"
 
 import { db } from "@/db"
-import { products, stockLevels } from "@/db/schema"
+import { products, stockLevels, rfidScans, tireScans, quotationAttachments, deliveryItems, billingRecords } from "@/db/schema"
 import { eq, sql, inArray, ilike } from "drizzle-orm"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_noStore as noStore } from "next/cache"
 import { z } from "zod"
 
 import { productSchema } from "@/lib/schemas"
@@ -206,6 +206,10 @@ export async function upsertProduct(data: z.infer<typeof productSchema>, id?: nu
         }
 
         if (id) {
+            const [currentProduct] = await db.select().from(products).where(eq(products.id, id))
+            if (!currentProduct) {
+                return { success: false, error: "Product not found" }
+            }
             const existingProducts = await db.select({ id: products.id, sloc: products.sloc })
                 .from(products)
                 .where(eq(products.materialNumber, normalizedData.materialNumber))
@@ -229,6 +233,50 @@ export async function upsertProduct(data: z.infer<typeof productSchema>, id?: nu
                     updatedAt: new Date()
                 })
                 .where(eq(products.id, id))
+
+            // Update snapshot columns in related tables if materialNumber or materialDescription changed
+            if (currentProduct.materialNumber !== normalizedData.materialNumber || currentProduct.materialDescription !== normalizedData.materialDescription) {
+                try {
+                    await db.update(rfidScans)
+                        .set({ materialNumber: normalizedData.materialNumber })
+                        .where(eq(rfidScans.productId, id))
+                } catch (e) {
+                    console.error("Error updating rfid_scans:", e)
+                }
+
+                try {
+                    await db.update(tireScans)
+                        .set({ materialNumber: normalizedData.materialNumber })
+                        .where(eq(tireScans.productId, id))
+                } catch (e) {
+                    console.error("Error updating tire_scans:", e)
+                }
+
+                try {
+                    await db.update(quotationAttachments)
+                        .set({ partNumber: normalizedData.materialNumber })
+                        .where(eq(quotationAttachments.productId, id))
+                } catch (e) {
+                    console.error("Error updating quotation_attachments:", e)
+                }
+
+                try {
+                    const relatedDeliveryItems = await db.select({ id: deliveryItems.id })
+                        .from(deliveryItems)
+                        .where(eq(deliveryItems.productId, id))
+                    if (relatedDeliveryItems.length > 0) {
+                        const deliveryItemIds = relatedDeliveryItems.map(d => d.id)
+                        await db.update(billingRecords)
+                            .set({
+                                materialNumber: normalizedData.materialNumber,
+                                ...(normalizedData.materialDescription ? { materialDescription: normalizedData.materialDescription } : {})
+                            })
+                            .where(inArray(billingRecords.deliveryItemId, deliveryItemIds))
+                    }
+                } catch (e) {
+                    console.error("Error updating billing_records:", e)
+                }
+            }
         } else {
             const existingProducts = await db.select({ id: products.id, sloc: products.sloc })
                 .from(products)
@@ -252,6 +300,17 @@ export async function upsertProduct(data: z.infer<typeof productSchema>, id?: nu
         }
 
         revalidatePath("/dashboard/products")
+        revalidatePath("/dashboard/deliveries")
+        revalidatePath("/dashboard/sales-orders")
+        revalidatePath("/dashboard/quotations")
+        revalidatePath("/dashboard/stocks")
+        revalidatePath("/dashboard/inventory")
+        revalidatePath("/dashboard/do-monitoring")
+        revalidatePath("/dashboard/billing")
+        revalidatePath("/dashboard/stock-movements")
+        revalidatePath("/dashboard/stock-card")
+        revalidatePath("/dashboard/good-receive-manual")
+        revalidatePath("/dashboard/good-receive-manual/create")
         return { success: true }
     } catch (_error) {
         console.error("Upsert Product Error:", _error)
@@ -615,6 +674,7 @@ export async function getProductsForQuotation() {
 }
 
 export async function getProductOptions() {
+    noStore()
     const rows = await db
         .select({
             id: products.id,

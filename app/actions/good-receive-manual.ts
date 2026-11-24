@@ -2,7 +2,7 @@
 
 import { db } from "@/db"
 import { goodReceiveManual, goodReceiveManualItems, stockLevels, me2lPurchDocsSap, products, warehouses, stockMovements, zvendorPoReportSap } from "@/db/schema"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_noStore as noStore } from "next/cache"
 import { after } from "next/server"
 import { eq, and, or, desc, inArray, isNotNull, isNull, sql } from "drizzle-orm"
 import { recordStockMovement } from "./stock-movement"
@@ -443,6 +443,7 @@ function buildGoodReceiveManualNotificationContent(params: {
 }
 
 export async function getManualGoodReceivePoOptions() {
+    noStore()
     try {
         const [sapRows, vendorRows, manualReceivedByPoItem] = await Promise.all([
             db.query.me2lPurchDocsSap.findMany({
@@ -495,6 +496,7 @@ export async function getManualGoodReceivePoOptions() {
                 ))
             : []
 
+        const productById = new Map(internalProducts.map((p) => [p.id, p]))
         const productByMaterialSloc = new Map<string, number>()
         const fallbackProductByMaterial = new Map<string, number>()
         const productByOldMaterialNo = new Map<string, number>()
@@ -530,12 +532,14 @@ export async function getManualGoodReceivePoOptions() {
                 ?? productByMaterialNumberCk.get(row.materialNumber)
                 ?? null
 
+            const matchedProduct = productId ? productById.get(productId) : null
+
             return {
                 poNumber: row.poNumber,
                 vendorName: row.vendorName,
                 poItem: row.poItem,
-                materialNumber: row.materialNumber,
-                materialDescription: row.materialDescription,
+                materialNumber: matchedProduct?.materialNumber ?? row.materialNumber,
+                materialDescription: matchedProduct?.materialDescription ?? row.materialDescription,
                 poQty: row.poQty,
                 openQty: row.openQty,
                 productId,
@@ -1124,8 +1128,9 @@ export async function createGoodReceiveManual(input: CreateGoodReceiveManualInpu
                 return {
                     ...item,
                     poItem: item.poItem,
+                    materialNumber: product?.materialNumber ?? item.materialNumber,
                     vendorName: sourceLine.vendorName || "Unknown Vendor",
-                    materialDescription: sourceLine.materialDescription || "-",
+                    materialDescription: product?.materialDescription ?? sourceLine.materialDescription ?? "-",
                     source: sourceLine.source,
                     originalOpenQty: sourceLine.openQty,
                 }
