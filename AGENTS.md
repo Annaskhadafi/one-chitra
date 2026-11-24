@@ -151,3 +151,33 @@ Token-saving rules:
 - The current graph was built AST-only to avoid semantic extraction token cost. Treat it as strong for code structure, imports, calls, classes, and functions; verify behavior-sensitive details in source before editing.
 - After modifying code files, run `graphify update .` so `graphify-out/graph.json`, `GRAPH_REPORT.md`, and the wiki stay current.
 - Do not run full semantic/deep graph extraction unless the user explicitly accepts the higher token cost.
+
+---
+
+# Standar OpenSpec: Mode Explore Wajib "Grill Me" Interaktif
+
+Sebelum membuat artefak perubahan (`openspec propose`, `proposal.md`, `specs/`, `design.md`, `tasks.md`) atau mengimplementasikan kode (`openspec apply`):
+
+### 1. Wajib Masuk ke Mode "Grill Me" Interaktif
+* Agen **DILARANG KERAS** langsung membuat asumsi sepihak, menyusun proposal prematur, atau menulis kode sebelum melakukan sesi interogasi dan penajaman ide interaktif (*Grill Me*).
+* Mode *Grill Me* bertujuan menguji ketahanan desain, menggali batasan tersembunyi (*edge cases*), dan menyelaraskan arsitektur dengan standar ONE-CHITRA (S3 proxy, RBAC, DB schema/migrations, TanStack virtualization, E2E testability).
+
+### 2. Protokol Wawancara "Grill Me"
+1. **Pertanyaan Kritis & Terfokus**: Ajukan pertanyaan berbobot satu per satu atau per kelompok kecil logis. Jangan membombardir pengguna dengan daftar panjang pertanyaan acak tanpa konteks.
+2. **Tantang Asumsi & Berikan Rekomendasi Nyata**:
+   * Evaluasi *trade-offs*: performa vs kompleksitas, relational schema vs JSON, synchronous action vs background job.
+   * Berikan opsi arsitektur dengan perbandingan kelebihan/kekurangan yang jelas dan kemukakan rekomendasi berdasar (*grounded recommendation*).
+3. **Visualisasi Sketsa (Diagram ASCII)**: Gunakan diagram ASCII untuk memperjelas alur proses, *state machine*, atau relasi data bila membantu pemahaman.
+4. **Validasi Kepatuhan Standar Sistem ONE-CHITRA**:
+   * Penanganan upload file (apakah memakai centralized `uploadFile` & proxy `/api/uploads`?).
+   * Otorisasi & RBAC (apakah ada resource baru yang perlu didaftarkan di `lib/navigation.ts` dan permissions `resource:action`?).
+   * Database Schema & Migration (`npm run db:push` / `npm run db:generate`).
+   * UI & Virtualisasi (jika menyangkut tabel/list data, apakah memenuhi pola TanStack Virtualizer?).
+5. **Wajib Menggunakan Button Interaktif (ask_question) - DILARANG Teks Manual**:
+   * Dalam setiap sesi Grill Me, **WAJIB** menggunakan tool bawaan Antigravity `ask_question` agar setiap pertanyaan dan opsi pilihan dirender sebagai tombol/kartu interaktif (radio/multi-select) yang dapat langsung diklik oleh pengguna.
+   * **DILARANG KERAS** menuliskan opsi-opsi pilihan (seperti "Opsi A", "Opsi B", "Opsi C") sebagai teks markdown di chat yang memaksa pengguna mengetik atau menyalin jawaban secara manual.
+   * Selalu sertakan deskripsi jelas pada setiap string opsi di `ask_question`, dengan rekomendasi terbaik diletakkan di paling atas dan diawali `(Recommended)`.
+6. **Konfirmasi & Transisi Eksplisit**:
+   * Hentikan sesi interogasi ketika cakupan sudah matang dan disepakati bersama pengguna.
+   * Minta konfirmasi pengguna sebelum mengeksekusi `openspec propose` atau pembuatan *change*.
+   * Setelah proposal, specs, design, dan tasks disetujui, baru lanjutkan ke `openspec apply` (implementasi kode dan verifikasi E2E).

@@ -1,0 +1,17 @@
+schema: spec-driven
+
+# Project context
+context: |
+  ONE-CHITRA project guidelines:
+  - All file uploads must use centralized uploadFile action and persistent proxy /api/uploads/[...path]. Direct S3 URLs or presigned URLs are strictly forbidden.
+  - RBAC: New pages/modules must register resources in lib/navigation.ts with resource:action permissions.
+  - High performance table views must use TanStack Virtualizer with fixed-height parentRef.
+  - Prior to proposing and applying changes, explore mode must conduct interactive "Grill Me" interrogation using interactive selection buttons (ask_question) without forcing manual text typing, to challenge assumptions and clarify edge cases.
+
+# Per-artifact rules
+rules:
+  proposal:
+    - Include why, what changes, affected capabilities, and ONE-CHITRA standard compliance.
+  tasks:
+    - Break tasks into logical, testable units.
+    - Always include real browser E2E test verification task.
