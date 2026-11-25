@@ -659,7 +659,7 @@ export function RevenueClient({ initialData, selectedPeriod, inventoryData, isEx
                     <SalesmanCard label="MA WS" data={targets.ma_ws} isExporting={isExporting || isExportingJpg} />
                     <SalesmanCard label="MA AG" data={targets.ma_ag} isExporting={isExporting || isExportingJpg} />
                     <SalesmanCard label="MA BR" data={targets.ma_br} isExporting={isExporting || isExportingJpg} />
-                    <SalesmanCard label="MA MC" data={targets.ma_mc} isExporting={isExporting || isExportingJpg} />
+                    <SalesmanCard label="MA Yudhis" data={targets.ma_mc} isExporting={isExporting || isExportingJpg} />
                 </div>
 
                 <div className="lg:col-span-4 grid grid-cols-2 gap-3">

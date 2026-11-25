@@ -37,7 +37,7 @@ const CATEGORIES = [
     {
         type: "SALESMAN",
         title: "Salesman (MA)",
-        items: ["MA OC", "MA WIS", "MA BUR", "MA AG", "MA MIC"]
+        items: ["MA OC", "MA WIS", "MA BUR", "MA AG", "MA Yudhis"]
     },
     {
         type: "PRODUCT",
@@ -66,6 +66,13 @@ export default function ForecastDialog({ open, onOpenChange, initialData, onSucc
                 })
                 // ponytail: fold legacy MA FQ forecasts into MA AG when an old period is edited.
                 newFormData["MA AG"] = Number(newFormData["MA AG"] || 0) + Number(newFormData["MA FQ"] || 0)
+                // Fold legacy MA MIC / MA MC forecasts into MA Yudhis when an old period is edited.
+                if (newFormData["MA Yudhis"] === undefined) {
+                    const legacyVal = newFormData["MA MIC"] ?? newFormData["MA MC"]
+                    if (legacyVal !== undefined) {
+                        newFormData["MA Yudhis"] = legacyVal
+                    }
+                }
                 setFormData(newFormData)
             } else {
                 setPeriod("")
