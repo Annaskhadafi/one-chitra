@@ -152,18 +152,14 @@ export async function fetchDashboardRevenueForecast(filters: DashboardRevenueFil
     // ─── G. Salesman Revenue ────────────────────────────────────────────────
     const salesData = await db.select({
         salesman: salesRevenueSap.salesman,
-        isLegacyMcPeriod: sql<boolean>`${salesRevenueSap.billingDate} < '2026-11-01'`,
         total: sql<number>`SUM(COALESCE(${salesRevenueSap.revenueInLocCurr}, 0))`
-    }).from(salesRevenueSap)
-        .where(baseFilter)
-        .groupBy(salesRevenueSap.salesman, sql`${salesRevenueSap.billingDate} < '2026-11-01'`);
+    }).from(salesRevenueSap).where(baseFilter).groupBy(salesRevenueSap.salesman);
 
     const salesmanRevenue: Record<string, number> = {
         ma_oc: 0, ma_ws: 0, ma_fq: 0, ma_br: 0, ma_ag: 0, ma_mc: 0
     };
     const ocNames = ["OCKY HEGAR PRATAMA", "ZULFIKAR", "MUHAMMAD IKBAL LAISA", "NUR SABRINA FAZLIHUL UMAR", "BAMBANG IRAWAN", "TOMMY INDRA ALDINY RAMBE"];
-    const mcLegacyNames = ["MICHAEL ADRIAN", "FEBRIAL HARIRI"];
-    const yudhisNames = ["LUTHFI YUDISTIRA MAHENDRA", "LUTHFI YUDHISTIRA MAHENDRA"];
+    const mcNames = ["MICHAEL ADRIAN", "FEBRIAL HARIRI", "LUTHFI YUDISTIRA MAHENDRA", "LUTHFI YUDHISTIRA MAHENDRA"];
     const agNames = ["AGUNG ARI PRASETIO"];
     const wsNames = ["RIKI DARMAWAN", "GREGORIUS DWIJOSAPUTRA RAHARJO", "KETUT SADHUNATA WISNUKEPAKISAN"];
     const brNames = ["BURI ANTONI", "HARRIZ ICHWAN"];
@@ -176,9 +172,7 @@ export async function fetchDashboardRevenueForecast(filters: DashboardRevenueFil
         else if (fqNames.includes(name)) salesmanRevenue.ma_fq += Number(s.total);
         else if (brNames.includes(name)) salesmanRevenue.ma_br += Number(s.total);
         else if (agNames.includes(name)) salesmanRevenue.ma_ag += Number(s.total);
-        else if (s.isLegacyMcPeriod ? mcLegacyNames.includes(name) : yudhisNames.includes(name)) {
-            salesmanRevenue.ma_mc += Number(s.total);
-        }
+        else if (mcNames.includes(name)) salesmanRevenue.ma_mc += Number(s.total);
     });
 
     // ─── H. Rev Type Table ──────────────────────────────────────────────────
@@ -353,7 +347,7 @@ export async function fetchDashboardRevenueForecast(filters: DashboardRevenueFil
                     revenue: salesmanRevenue.ma_ag + salesmanRevenue.ma_fq,
                     forecast: (targetMap.get("MA AG") || 0) + (targetMap.get("MA FQ") || 0)
                 },
-                ma_mc: { revenue: salesmanRevenue.ma_mc, forecast: targetMap.get("MA Yudhis") || targetMap.get("MA MIC") || targetMap.get("MA MC") || 0 },
+                ma_mc: { revenue: salesmanRevenue.ma_mc, forecast: targetMap.get("MA LY") || targetMap.get("MA Yudhis") || targetMap.get("MA MIC") || targetMap.get("MA MC") || 0 },
                 tireOtherBrand: { revenue: selectedRevenue(tireOtherBrandChart), forecast: targetMap.get('Tire Other Brand') || 0 },
                 mvc: { revenue: selectedRevenue(mvcChart), forecast: targetMap.get('MVC') || 0 },
             },
