@@ -14,6 +14,12 @@ node_modules/
 # testing
 /coverage
 /output/playwright/
+/test-results/
+/playwright-report/
+/.playwright-cli/
+
+# local index cache
+/.cocoindex_code/
 
 # next.js
 /.next/
