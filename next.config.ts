@@ -26,11 +26,13 @@ const cspDirectives = [
   "form-action 'self'",
   "object-src 'none'",
   "frame-ancestors 'self' https://*.chitraparatama.com http://localhost:*",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://unpkg.com`,
+  "frame-src 'self' blob: https: http://localhost:*",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://unpkg.com https://cdn.redoc.ly`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https:",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self' ws: wss: https://*.ingest.sentry.io https://*.chitraparatama.com",
+  "connect-src 'self' ws: wss: https:",
+  "media-src 'self' data: blob: https:",
   "worker-src 'self' blob:",
 ].join("; ");
 
