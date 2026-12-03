@@ -2,6 +2,7 @@ import { db } from "@/db";
 import {
     whatsappRegisteredNumbers,
     whatsappNotificationLogs,
+    whatsappNotificationTemplates,
     quotations,
     customers,
     products,
@@ -10,8 +11,38 @@ import {
     quotationApprovalProgress,
     user,
 } from "@/db/schema";
-import { eq, and, sql, desc } from "drizzle-orm";
-import { sendWhatsAppMessage } from "@/lib/ai/whatsapp-agent";
+import { eq, and, sql } from "drizzle-orm";
+import { sendWhatsAppDocument, sendWhatsAppMessage } from "@/lib/ai/whatsapp-agent";
+import {
+    DEFAULT_NOTIFICATION_TEMPLATES,
+    ensureWhatsAppDefaults,
+    interpolateTemplate,
+} from "@/lib/whatsapp/config";
+
+async function renderNotificationTemplate(
+    eventType: string,
+    variables: Record<string, string | number | null | undefined>
+): Promise<{ enabled: boolean; message: string }> {
+    await ensureWhatsAppDefaults();
+
+    const [tpl] = await db
+        .select()
+        .from(whatsappNotificationTemplates)
+        .where(eq(whatsappNotificationTemplates.eventType, eventType))
+        .limit(1);
+
+    if (tpl && !tpl.isActive) {
+        return { enabled: false, message: "" };
+    }
+
+    const fallback = DEFAULT_NOTIFICATION_TEMPLATES.find((t) => t.eventType === eventType);
+    const rawBody = tpl?.templateBody || fallback?.templateBody || "";
+
+    return {
+        enabled: true,
+        message: interpolateTemplate(rawBody, variables).trim(),
+    };
+}
 
 /**
  * 1. Notifikasi Pengajuan Approval Quotation ke Approver Aktif (Actionable WA)
@@ -33,7 +64,6 @@ export async function notifyQuotationApproval(quotationId: number) {
 
         if (!quo) return { success: false, error: "Quotation tidak ditemukan" };
 
-        // Cari pending step pertama yang membutuhkan tindakan
         const pendingStep = await db
             .select()
             .from(quotationApprovalProgress)
@@ -47,10 +77,9 @@ export async function notifyQuotationApproval(quotationId: number) {
             .limit(1)
             .then((r) => r[0]);
 
-        let approvers = [];
+        let approvers: Array<{ phoneNumber: string; contactName: string }> = [];
 
         if (pendingStep?.assignedUserId) {
-            // Ambil nomor WA user yang spesifik ditugaskan di step ini
             approvers = await db
                 .select()
                 .from(whatsappRegisteredNumbers)
@@ -62,7 +91,6 @@ export async function notifyQuotationApproval(quotationId: number) {
                 );
         }
 
-        // Fallback: Jika belum ada nomor WA spesifik untuk assigned user, cari nomor role management/admin
         if (approvers.length === 0) {
             approvers = await db
                 .select()
@@ -80,39 +108,48 @@ export async function notifyQuotationApproval(quotationId: number) {
             return { success: true, recipientsCount: 0 };
         }
 
-        // Ambil nama sales
         let salesName = "Tim Sales";
         if (quo.salesPersonId) {
-            const sUser = await db.select({ name: user.name }).from(user).where(eq(user.id, quo.salesPersonId)).limit(1).then((r) => r[0]);
+            const sUser = await db
+                .select({ name: user.name })
+                .from(user)
+                .where(eq(user.id, quo.salesPersonId))
+                .limit(1)
+                .then((r) => r[0]);
             if (sUser?.name) salesName = sUser.name;
         }
 
         const validDateStr = quo.validUntil ? new Date(quo.validUntil).toLocaleDateString("id-ID") : "-";
         const qNum = quo.quotationNumber || `QUO-${quo.id}`;
+        const stepLabel = pendingStep?.stepLabel || "";
+        const stepLabelLine = stepLabel ? `• *Tahap Approval:* ${stepLabel}\n` : "";
 
-        const message = `🔔 *PENGAJUAN APPROVAL QUOTATION*\n\n` +
-            `Terdapat penawaran harga baru yang membutuhkan persetujuan Anda:\n` +
-            `• *Nomor Penawaran:* ${qNum}\n` +
-            `• *Customer:* ${quo.customerName || "Customer"}\n` +
-            `• *Sales Person:* ${salesName}\n` +
-            `• *Berlaku s/d:* ${validDateStr}\n` +
-            (pendingStep?.stepLabel ? `• *Tahap Approval:* ${pendingStep.stepLabel}\n` : "") +
-            `\n⚡ *Aksi Cepat via WhatsApp:*\n` +
-            `Balas chat ini untuk memproses:\n` +
-            `• *SETUJU ${qNum} [catatan]* (Contoh: SETUJU ${qNum} diskon disetujui)\n` +
-            `• *TOLAK ${qNum} [alasan]* (Contoh: TOLAK ${qNum} harga terlalu rendah)\n\n` +
-            `Atau tinjau dokumen via Web:\n` +
-            `${process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparatama.com"}/dashboard/quotations/${quo.id}`;
+        const rendered = await renderNotificationTemplate("quotation_approval", {
+            quotationNumber: qNum,
+            customerName: quo.customerName || "Customer",
+            salesName,
+            validUntil: validDateStr,
+            stepLabel,
+            stepLabelLine,
+        });
+
+        if (!rendered.enabled) {
+            return { success: true, recipientsCount: 0, skipped: "template_disabled" };
+        }
+
+        const webUrl = `${process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparatama.com"}/dashboard/quotations/${quo.id}`;
+        const message = `${rendered.message}\n\nLihat dokumen: ${webUrl}`;
 
         for (const app of approvers) {
-            await sendWhatsAppMessage(app.phoneNumber, message);
+            const res = await sendWhatsAppMessage(app.phoneNumber, message);
             await db.insert(whatsappNotificationLogs).values({
                 eventType: "quotation_approval",
                 recipientNumber: app.phoneNumber,
                 recipientName: app.contactName,
                 messageContent: message,
                 referenceId: String(quotationId),
-                status: "sent",
+                status: res?.success === false ? "failed" : "sent",
+                errorMessage: res?.error || null,
             });
         }
 
@@ -146,7 +183,6 @@ export async function notifySalesQuotationResult(params: {
 
         if (!quo || !quo.salesPersonId) return { success: false, reason: "Sales person not found" };
 
-        // Cari nomor WhatsApp milik Sales Person
         const salesNumber = await db
             .select()
             .from(whatsappRegisteredNumbers)
@@ -165,28 +201,37 @@ export async function notifySalesQuotationResult(params: {
         }
 
         const isApproved = params.status === "approved";
-        const icon = isApproved ? "🎉" : "❌";
+        const statusIcon = isApproved ? "🎉" : "❌";
         const statusLabel = isApproved ? "TELAH DISETUJUI" : "DITOLAK";
         const qNum = quo.quotationNumber || `QUO-${quo.id}`;
 
-        const message = `${icon} *STATUS PENGAJUAN QUOTATION: ${statusLabel}*\n\n` +
-            `Pembaruan status penawaran Anda:\n` +
-            `• *Nomor:* ${qNum}\n` +
-            `• *Customer:* ${quo.customerName || "Customer"}\n` +
-            `• *Oleh Approver:* ${params.approverName}\n` +
-            `• *Catatan:* ${params.comment || "-"}\n\n` +
-            (isApproved
-                ? `Dokumen penawaran siap dikirimkan kepada pelanggan.\nLihat detail: ${process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparatama.com"}/dashboard/quotations/${quo.id}`
-                : `Silakan lakukan penyesuaian penawaran pada dashboard web.`);
+        const rendered = await renderNotificationTemplate("quotation_result", {
+            statusIcon,
+            statusLabel,
+            approverName: params.approverName,
+            quotationNumber: qNum,
+            customerName: quo.customerName || "Customer",
+            comment: params.comment || "-",
+        });
 
-        await sendWhatsAppMessage(salesNumber.phoneNumber, message);
+        if (!rendered.enabled) {
+            return { success: true, skipped: "template_disabled" };
+        }
+
+        const footer = isApproved
+            ? `\n\nLihat detail: ${process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparatama.com"}/dashboard/quotations/${quo.id}`
+            : `\n\nSilakan lakukan penyesuaian penawaran pada dashboard web.`;
+        const message = `${rendered.message}${footer}`;
+
+        const res = await sendWhatsAppMessage(salesNumber.phoneNumber, message);
         await db.insert(whatsappNotificationLogs).values({
             eventType: isApproved ? "quotation_approved_result" : "quotation_rejected_result",
             recipientNumber: salesNumber.phoneNumber,
             recipientName: salesNumber.contactName,
             messageContent: message,
             referenceId: String(params.quotationId),
-            status: "sent",
+            status: res?.success === false ? "failed" : "sent",
+            errorMessage: res?.error || null,
         });
 
         return { success: true };
@@ -212,7 +257,6 @@ export async function notifyStockMinimumAlert(productId: number, warehouseId: nu
 
         const available = Math.max(0, (stock.totalStock || 0) - (stock.bookedStock || 0) - (stock.draftBookedStock || 0));
 
-        // Cari nomor bagian inventory / warehouse
         const inventoryStaff = await db
             .select()
             .from(whatsappRegisteredNumbers)
@@ -223,23 +267,28 @@ export async function notifyStockMinimumAlert(productId: number, warehouseId: nu
                 )
             );
 
-        const message = `⚠️ *PERINGATAN STOK MINIMUM (LOW STOCK)*\n\n` +
-            `Stok barang berada di batas aman:\n` +
-            `• *Barang:* ${prod.materialNumber} - ${prod.materialDescription}\n` +
-            `• *Gudang:* ${wh.description || wh.sloc}\n` +
-            `• *Sisa Stok Available:* ${available} unit\n` +
-            `• *Batas Min. Stok:* ${stock.minStock || 0} unit\n\n` +
-            `Harap segera lakukan restocking atau koordinasi pengadaan barang.`;
+        const rendered = await renderNotificationTemplate("stock_minimum_alert", {
+            productName: prod.materialDescription,
+            partNumber: prod.materialNumber,
+            warehouseName: wh.description || wh.sloc,
+            availableQty: available,
+            minStock: stock.minStock || 0,
+        });
+
+        if (!rendered.enabled) {
+            return { success: true, recipientsCount: 0, skipped: "template_disabled" };
+        }
 
         for (const staff of inventoryStaff) {
-            await sendWhatsAppMessage(staff.phoneNumber, message);
+            const res = await sendWhatsAppMessage(staff.phoneNumber, rendered.message);
             await db.insert(whatsappNotificationLogs).values({
                 eventType: "stock_minimum_alert",
                 recipientNumber: staff.phoneNumber,
                 recipientName: staff.contactName,
-                messageContent: message,
+                messageContent: rendered.message,
                 referenceId: `${productId}-${warehouseId}`,
-                status: "sent",
+                status: res?.success === false ? "failed" : "sent",
+                errorMessage: res?.error || null,
             });
         }
 
@@ -251,22 +300,36 @@ export async function notifyStockMinimumAlert(productId: number, warehouseId: nu
 }
 
 /**
- * 4. Broadcast Pesan Manual dari Admin
+ * 4. Broadcast Pesan Manual / Media dari Admin
  */
 export async function broadcastCustomMessage(params: {
     phoneNumbers: string[];
     message: string;
+    attachmentUrl?: string;
+    attachmentName?: string;
     senderAdminName?: string;
 }) {
     const results = [];
     for (const phone of params.phoneNumbers) {
-        const res = await sendWhatsAppMessage(phone, params.message);
+        let res: any;
+        if (params.attachmentUrl) {
+            res = await sendWhatsAppDocument(phone, {
+                documentUrl: params.attachmentUrl,
+                fileName: params.attachmentName || params.attachmentUrl.split("/").pop() || "lampiran",
+                caption: params.message,
+            });
+        } else {
+            res = await sendWhatsAppMessage(phone, params.message);
+        }
+
         await db.insert(whatsappNotificationLogs).values({
             eventType: "broadcast",
             recipientNumber: phone,
-            messageContent: params.message,
-            status: res.success ? "sent" : "failed",
-            errorMessage: res.error || null,
+            messageContent: params.attachmentUrl
+                ? `${params.message}\n[Lampiran: ${params.attachmentUrl}]`
+                : params.message,
+            status: res?.success ? "sent" : "failed",
+            errorMessage: res?.error || null,
         });
         results.push({ phone, ...res });
     }

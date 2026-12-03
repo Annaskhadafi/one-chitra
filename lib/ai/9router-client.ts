@@ -35,6 +35,8 @@ export interface AiToolDefinition {
 }
 
 export interface NineRouterClientOptions {
+    primaryProvider?: "9router" | "ollama";
+    fallbackProvider?: "ollama" | "9router" | "none";
     baseUrl?: string;
     apiKey?: string;
     model?: string;
@@ -47,12 +49,16 @@ export interface NineRouterClientOptions {
 export interface ChatCompletionResponse {
     success: boolean;
     provider: "9router" | "ollama" | "fallback";
+    modelUsed?: string;
+    latencyMs?: number;
     message: AiChatMessage;
     finishReason?: string;
     rawError?: string;
 }
 
 export class NineRouterClient {
+    private primaryProvider: "9router" | "ollama";
+    private fallbackProvider: "ollama" | "9router" | "none";
     private baseUrl: string;
     private apiKey: string;
     private model: string;
@@ -62,6 +68,8 @@ export class NineRouterClient {
     private ollamaApiKey: string;
 
     constructor(options: NineRouterClientOptions = {}) {
+        this.primaryProvider = options.primaryProvider || "9router";
+        this.fallbackProvider = options.fallbackProvider || "ollama";
         this.baseUrl = (
             options.baseUrl ||
             process.env.OPENAI_BASE_URL ||
@@ -92,20 +100,60 @@ export class NineRouterClient {
     }
 
     /**
-     * Memanggil Chat Completion ke 9Router dengan auto-fallback ke Ollama
+     * Memanggil Chat Completion ke Primary Provider dengan auto-fallback ke Secondary Provider
      */
     async chatCompletion(
         messages: AiChatMessage[],
         tools?: AiToolDefinition[],
         overrideOptions?: { model?: string; temperature?: number }
     ): Promise<ChatCompletionResponse> {
-        let routerError: string | null = null;
+        const startedAt = Date.now();
+        const sequence: Array<"9router" | "ollama"> =
+            this.primaryProvider === "ollama"
+                ? this.fallbackProvider === "9router"
+                    ? ["ollama", "9router"]
+                    : ["ollama"]
+                : this.fallbackProvider === "ollama"
+                    ? ["9router", "ollama"]
+                    : ["9router"];
 
-        // 1. Percobaan Primer: 9Router Gateway
+        let lastError: string | null = null;
+
+        for (const provider of sequence) {
+            if (provider === "9router") {
+                const res = await this.callNineRouter(messages, tools, overrideOptions, startedAt);
+                if (res.success) return res;
+                lastError = res.rawError || lastError;
+            } else {
+                const res = await this.callOllama(messages, tools, overrideOptions, startedAt);
+                if (res.success) return res;
+                lastError = res.rawError || lastError;
+            }
+        }
+
+        return {
+            success: false,
+            provider: "fallback",
+            latencyMs: Date.now() - startedAt,
+            message: {
+                role: "assistant",
+                content: null,
+            },
+            rawError: lastError || "AI Gateway unreachable",
+        };
+    }
+
+    private async callNineRouter(
+        messages: AiChatMessage[],
+        tools?: AiToolDefinition[],
+        overrideOptions?: { model?: string; temperature?: number },
+        startedAt = Date.now()
+    ): Promise<ChatCompletionResponse> {
+        const modelToUse = overrideOptions?.model || this.model;
         try {
             const endpoint = `${this.baseUrl}/v1/chat/completions`;
             const payload: any = {
-                model: overrideOptions?.model || this.model,
+                model: modelToUse,
                 messages,
                 temperature: overrideOptions?.temperature ?? 0.2,
                 stream: false,
@@ -138,29 +186,44 @@ export class NineRouterClient {
                     return {
                         success: true,
                         provider: "9router",
+                        modelUsed: data.model || modelToUse,
+                        latencyMs: Date.now() - startedAt,
                         message: normalizedMessage,
                         finishReason: choice.finish_reason || "stop",
                     };
                 }
-            } else {
-                const errorText = await response.text();
-                routerError = `9Router HTTP ${response.status}: ${errorText}`;
-                console.warn(`[9Router] Panggilan gagal (${response.status}), bersiap fallback ke Ollama... Detail:`, errorText.slice(0, 160));
             }
+            const errorText = await response.text();
+            const errMsg = `9Router HTTP ${response.status}: ${errorText}`;
+            console.warn(`[9Router] Panggilan gagal (${response.status}). Detail:`, errorText.slice(0, 160));
+            return { success: false, provider: "9router", message: { role: "assistant", content: null }, rawError: errMsg };
         } catch (err: any) {
-            routerError = `9Router Network/Timeout Error: ${err.message}`;
-            console.warn(`[9Router] Koneksi gagal/timeout (${err.message}), beralih ke fallback Ollama...`);
+            const errMsg = `9Router Network/Timeout Error: ${err.message}`;
+            console.warn(`[9Router] Koneksi gagal/timeout (${err.message}).`);
+            return { success: false, provider: "9router", message: { role: "assistant", content: null }, rawError: errMsg };
         }
+    }
 
-        // 2. Percobaan Sekunder: Fallback ke Ollama
+    private async callOllama(
+        messages: AiChatMessage[],
+        tools?: AiToolDefinition[],
+        overrideOptions?: { model?: string; temperature?: number },
+        startedAt = Date.now()
+    ): Promise<ChatCompletionResponse> {
+        const modelToUse = overrideOptions?.model && this.primaryProvider === "ollama"
+            ? overrideOptions.model
+            : this.ollamaModel;
         try {
-            console.log(`[AI Fallback] Menghubungi Ollama di ${this.ollamaUrl} (model: ${this.ollamaModel})...`);
+            console.log(`[AI] Menghubungi Ollama di ${this.ollamaUrl} (model: ${modelToUse})...`);
             const ollamaPayload: any = {
-                model: this.ollamaModel,
+                model: modelToUse,
                 messages: messages.map((m) => ({
                     role: m.role,
                     content: m.content || "",
                 })),
+                options: {
+                    temperature: overrideOptions?.temperature ?? 0.2,
+                },
                 stream: false,
             };
 
@@ -190,28 +253,22 @@ export class NineRouterClient {
                     return {
                         success: true,
                         provider: "ollama",
+                        modelUsed: ollamaData.model || modelToUse,
+                        latencyMs: Date.now() - startedAt,
                         message: normalizedMessage,
                         finishReason: ollamaData.done_reason || "stop",
                     };
                 }
-            } else {
-                const ollamaErrorText = await ollamaResponse.text();
-                console.warn(`[Ollama Fallback] HTTP ${ollamaResponse.status}: ${ollamaErrorText.slice(0, 160)}`);
             }
+            const ollamaErrorText = await ollamaResponse.text();
+            const errMsg = `Ollama HTTP ${ollamaResponse.status}: ${ollamaErrorText.slice(0, 160)}`;
+            console.warn(`[Ollama] ${errMsg}`);
+            return { success: false, provider: "ollama", message: { role: "assistant", content: null }, rawError: errMsg };
         } catch (ollamaErr: any) {
-            console.warn(`[Ollama Fallback] Error: ${ollamaErr.message}`);
+            const errMsg = `Ollama Error: ${ollamaErr.message}`;
+            console.warn(`[Ollama] ${errMsg}`);
+            return { success: false, provider: "ollama", message: { role: "assistant", content: null }, rawError: errMsg };
         }
-
-        // 3. Jika kedua gateway LLM eksternal tidak dapat merespons
-        return {
-            success: false,
-            provider: "fallback",
-            message: {
-                role: "assistant",
-                content: null,
-            },
-            rawError: routerError || "AI Gateway unreachable",
-        };
     }
 
     private normalizeOpenAiMessage(msg: any): AiChatMessage {
