@@ -4,6 +4,7 @@ import { db } from "@/db"
 import { user, session as sessionTable } from "@/db/schema/auth"
 import { roles, permissions, rolePermissions } from "@/db/schema"
 import { auditLogs } from "@/db/schema/audit-logs"
+import { userPageVisits } from "@/db/schema/user-page-visits"
 import { userWarehouseAccess } from "@/db/schema/user-warehouse-access"
 import { eq, desc, and, gte, lte, ilike, sql, count, or } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
@@ -661,12 +662,256 @@ export async function getActiveSessions() {
         )
         .orderBy(desc(sessionTable.createdAt))
 
-    return sessions.map((s) => ({
-        ...s,
-        // Hide full token — expose only last 8 chars for identification
-        tokenPreview: s.token.slice(-8),
-        isCurrent: currentSessionId ? s.id === currentSessionId : false,
-    }))
+    const onlineThreshold = new Date(now.getTime() - 5 * 60 * 1000)
+    const userIds = Array.from(new Set(sessions.map((s) => s.userId)))
+
+    const recentVisitRows =
+        userIds.length > 0
+            ? await db
+                .select({
+                    userId: userPageVisits.userId,
+                    sessionId: userPageVisits.sessionId,
+                    path: userPageVisits.path,
+                    pageTitle: userPageVisits.pageTitle,
+                    visitedAt: userPageVisits.visitedAt,
+                })
+                .from(userPageVisits)
+                .where(
+                    and(
+                        sql`${userPageVisits.userId} IN ${userIds}`,
+                        gte(userPageVisits.visitedAt, new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000))
+                    )
+                )
+                .orderBy(desc(userPageVisits.visitedAt))
+                .limit(500)
+            : []
+
+    const visitsBySession = new Map<string, typeof recentVisitRows>()
+    const visitsByUser = new Map<string, typeof recentVisitRows>()
+
+    for (const v of recentVisitRows) {
+        if (v.sessionId) {
+            const list = visitsBySession.get(v.sessionId) ?? []
+            if (list.length < 10) {
+                list.push(v)
+                visitsBySession.set(v.sessionId, list)
+            }
+        }
+        const userList = visitsByUser.get(v.userId) ?? []
+        if (userList.length < 10) {
+            userList.push(v)
+            visitsByUser.set(v.userId, userList)
+        }
+    }
+
+    return sessions.map((s) => {
+        const sessionVisits = visitsBySession.get(s.id) ?? visitsByUser.get(s.userId) ?? []
+        const latestVisit = sessionVisits[0]
+        const lastAccessedAt = latestVisit?.visitedAt ?? s.updatedAt ?? s.createdAt
+        const isOnline = new Date(lastAccessedAt).getTime() >= onlineThreshold.getTime()
+
+        return {
+            ...s,
+            // Hide full token — expose only last 8 chars for identification
+            tokenPreview: s.token.slice(-8),
+            isCurrent: currentSessionId ? s.id === currentSessionId : false,
+            lastAccessedAt,
+            lastPath: latestVisit?.path ?? null,
+            lastPageTitle: latestVisit?.pageTitle ?? null,
+            isOnline,
+            recentPages: sessionVisits.map((v) => ({
+                path: v.path,
+                pageTitle: v.pageTitle,
+                visitedAt: v.visitedAt,
+            })),
+        }
+    })
+}
+
+export async function getSessionTrafficAnalytics() {
+    const session = await getAuthenticatedSession("security", "view")
+    const dbUser = await db.query.user.findFirst({
+        where: eq(user.id, session.user.id),
+    })
+    const isAdmin =
+        dbUser?.role?.toLowerCase() === "admin" ||
+        dbUser?.role?.toLowerCase() === "superuser"
+
+    const now = new Date()
+    const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000)
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+    const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1)
+
+    const userFilter = isAdmin ? undefined : eq(userPageVisits.userId, session.user.id)
+
+    const [
+        summaryRows,
+        liveVisitRows,
+        dailyRows,
+        monthlyRows,
+        topPageRows,
+        recentLogRows,
+    ] = await Promise.all([
+        db
+            .select({
+                todayVisits: sql<number>`COUNT(*) FILTER (WHERE (${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar')::date = (NOW() AT TIME ZONE 'Asia/Makassar')::date)`,
+                todayUniqueUsers: sql<number>`COUNT(DISTINCT ${userPageVisits.userId}) FILTER (WHERE (${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar')::date = (NOW() AT TIME ZONE 'Asia/Makassar')::date)`,
+                monthVisits: sql<number>`COUNT(*) FILTER (WHERE TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM') = TO_CHAR(NOW() AT TIME ZONE 'Asia/Makassar', 'YYYY-MM'))`,
+                monthUniqueUsers: sql<number>`COUNT(DISTINCT ${userPageVisits.userId}) FILTER (WHERE TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM') = TO_CHAR(NOW() AT TIME ZONE 'Asia/Makassar', 'YYYY-MM'))`,
+            })
+            .from(userPageVisits)
+            .where(and(gte(userPageVisits.visitedAt, twelveMonthsAgo), userFilter)),
+
+        db
+            .select({
+                userId: userPageVisits.userId,
+                userName: user.name,
+                userEmail: user.email,
+                userRole: user.role,
+                path: userPageVisits.path,
+                pageTitle: userPageVisits.pageTitle,
+                ipAddress: userPageVisits.ipAddress,
+                userAgent: userPageVisits.userAgent,
+                visitedAt: userPageVisits.visitedAt,
+            })
+            .from(userPageVisits)
+            .leftJoin(user, eq(userPageVisits.userId, user.id))
+            .where(and(gte(userPageVisits.visitedAt, fiveMinutesAgo), userFilter))
+            .orderBy(desc(userPageVisits.visitedAt))
+            .limit(200),
+
+        db
+            .select({
+                date: sql<string>`TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM-DD')`,
+                visits: sql<number>`COUNT(*)`,
+                uniqueUsers: sql<number>`COUNT(DISTINCT ${userPageVisits.userId})`,
+            })
+            .from(userPageVisits)
+            .where(and(gte(userPageVisits.visitedAt, thirtyDaysAgo), userFilter))
+            .groupBy(sql`TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM-DD')`)
+            .orderBy(sql`TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM-DD') ASC`),
+
+        db
+            .select({
+                month: sql<string>`TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM')`,
+                visits: sql<number>`COUNT(*)`,
+                uniqueUsers: sql<number>`COUNT(DISTINCT ${userPageVisits.userId})`,
+            })
+            .from(userPageVisits)
+            .where(and(gte(userPageVisits.visitedAt, twelveMonthsAgo), userFilter))
+            .groupBy(sql`TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM')`)
+            .orderBy(sql`TO_CHAR(${userPageVisits.visitedAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Makassar', 'YYYY-MM') ASC`),
+
+        db
+            .select({
+                path: userPageVisits.path,
+                pageTitle: sql<string | null>`MAX(${userPageVisits.pageTitle})`,
+                visits: sql<number>`COUNT(*)`,
+                uniqueUsers: sql<number>`COUNT(DISTINCT ${userPageVisits.userId})`,
+                lastVisitedAt: sql<Date>`MAX(${userPageVisits.visitedAt})`,
+            })
+            .from(userPageVisits)
+            .where(and(gte(userPageVisits.visitedAt, thirtyDaysAgo), userFilter))
+            .groupBy(userPageVisits.path)
+            .orderBy(sql`COUNT(*) DESC`)
+            .limit(15),
+
+        db
+            .select({
+                id: userPageVisits.id,
+                userId: userPageVisits.userId,
+                userName: user.name,
+                userEmail: user.email,
+                path: userPageVisits.path,
+                pageTitle: userPageVisits.pageTitle,
+                ipAddress: userPageVisits.ipAddress,
+                userAgent: userPageVisits.userAgent,
+                visitedAt: userPageVisits.visitedAt,
+            })
+            .from(userPageVisits)
+            .leftJoin(user, eq(userPageVisits.userId, user.id))
+            .where(userFilter)
+            .orderBy(desc(userPageVisits.visitedAt))
+            .limit(50),
+    ])
+
+    const liveUserMap = new Map<
+        string,
+        {
+            userId: string
+            userName: string | null
+            userEmail: string | null
+            userRole: string | null
+            lastPath: string
+            lastPageTitle: string | null
+            lastAccessedAt: Date
+            ipAddress: string | null
+            userAgent: string | null
+            recentPages: { path: string; pageTitle: string | null; visitedAt: Date }[]
+        }
+    >()
+
+    for (const row of liveVisitRows) {
+        const existing = liveUserMap.get(row.userId)
+        if (!existing) {
+            liveUserMap.set(row.userId, {
+                userId: row.userId,
+                userName: row.userName,
+                userEmail: row.userEmail,
+                userRole: row.userRole,
+                lastPath: row.path,
+                lastPageTitle: row.pageTitle,
+                lastAccessedAt: row.visitedAt,
+                ipAddress: row.ipAddress,
+                userAgent: row.userAgent,
+                recentPages: [
+                    {
+                        path: row.path,
+                        pageTitle: row.pageTitle,
+                        visitedAt: row.visitedAt,
+                    },
+                ],
+            })
+        } else if (existing.recentPages.length < 10) {
+            existing.recentPages.push({
+                path: row.path,
+                pageTitle: row.pageTitle,
+                visitedAt: row.visitedAt,
+            })
+        }
+    }
+
+    const summary = summaryRows[0]
+    const liveUsers = Array.from(liveUserMap.values())
+
+    return {
+        summary: {
+            onlineNowCount: liveUsers.length,
+            todayVisits: Number(summary?.todayVisits ?? 0),
+            todayUniqueUsers: Number(summary?.todayUniqueUsers ?? 0),
+            monthVisits: Number(summary?.monthVisits ?? 0),
+            monthUniqueUsers: Number(summary?.monthUniqueUsers ?? 0),
+        },
+        liveUsers,
+        dailyTraffic: dailyRows.map((d) => ({
+            date: d.date,
+            visits: Number(d.visits ?? 0),
+            uniqueUsers: Number(d.uniqueUsers ?? 0),
+        })),
+        monthlyTraffic: monthlyRows.map((m) => ({
+            month: m.month,
+            visits: Number(m.visits ?? 0),
+            uniqueUsers: Number(m.uniqueUsers ?? 0),
+        })),
+        topPages: topPageRows.map((p) => ({
+            path: p.path,
+            pageTitle: p.pageTitle,
+            visits: Number(p.visits ?? 0),
+            uniqueUsers: Number(p.uniqueUsers ?? 0),
+            lastVisitedAt: p.lastVisitedAt,
+        })),
+        recentLogs: recentLogRows,
+    }
 }
 
 export async function revokeSession(targetSessionId: string) {

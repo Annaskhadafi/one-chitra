@@ -60,6 +60,7 @@ export {
 export { deliveries, deliveryItems, deliveriesRelations, deliveryItemsRelations } from "./deliveries";
 export { billingRecords } from "./billing";
 export { auditLogs, auditLogsRelations } from "./audit-logs";
+export { userPageVisits, userPageVisitsRelations } from "./user-page-visits";
 export { customers } from "./customers";
 export { customerAddresses, customerAddressesRelations } from "./customer-addresses";
 export { coverLetters, coverLetterItems } from "./cover-letters";

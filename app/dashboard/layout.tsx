@@ -24,6 +24,7 @@ import { ChatWidget } from "@/components/chat/chat-widget"
 import { navigationConfig } from "@/lib/navigation"
 import { Providers } from "@/components/providers"
 import { IframeDetector } from "@/components/iframe-detector"
+import { PageVisitTracker } from "@/components/analytics/page-visit-tracker"
 
 type RuntimeNavSubItem = NonNullable<RuntimeNavSection["items"][number]["items"]>[number]
 
@@ -443,6 +444,7 @@ export default async function DashboardLayout({
   return (
     <PermissionsProvider permissions={permissions}>
       <IframeDetector />
+      <PageVisitTracker />
       <Providers>
         <DashboardThemeProvider
           defaultOpen={defaultOpen}
