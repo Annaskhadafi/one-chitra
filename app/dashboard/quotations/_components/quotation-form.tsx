@@ -79,7 +79,6 @@ import Link from "next/link"
 import { cn } from "@/lib/utils"
 import type { Customer, Product } from "@/lib/types"
 import { user } from "@/db/schema"
-import { ProductDialog } from "@/app/dashboard/products/_components/product-dialog"
 import { ProductHistoryPopover } from "./product-history-popover"
 import { StockCheckPopover } from "./stock-check-popover"
 import { usePermissions } from "@/hooks/use-permissions"
@@ -1178,25 +1177,6 @@ export function QuotationForm({ customers, products, users, vendorQuotations, cu
         setProductOpen(false)
     }, [items, globalMargin, exchangeRate])
 
-    const addEmptyRow = () => {
-        setItems(prev => [...prev, {
-            clientId: createQuotationItemClientId("custom"),
-            productId: null,
-            productName: "Custom Item",
-            description: "",
-            longDescription: "",
-            quantity: 1,
-            unitPrice: 0,
-            vendorBasePrice: null,
-            discount: 0,
-            discountType: "percent" as const,
-            discountValue: 0,
-            tax: 0,
-            costIdr: 0,
-            costSap: 0,
-        }])
-    }
-
     const applyGlobalMargin = useCallback(() => {
         if (globalMargin <= 0) {
             toast.error("Please set a margin greater than 0")
@@ -2262,13 +2242,6 @@ export function QuotationForm({ customers, products, users, vendorQuotations, cu
                         {isApplyingMargin ? "APPLYING..." : "SET MARGIN"}
                     </Button>
                 </div>
-                <Button
-                    onClick={addEmptyRow}
-                    variant="outline"
-                    className="h-8 w-full border-2 border-dashed border-blue-600 font-bold text-blue-600 hover:bg-blue-50 sm:w-auto"
-                >
-                    <Plus className="h-4 w-4 mr-1" /> TAMBAH BARIS
-                </Button>
             </div>
 
             {/* Live Margin Policy Indicator Banner (Di atas Tabel Produk) */}
@@ -2339,7 +2312,7 @@ export function QuotationForm({ customers, products, users, vendorQuotations, cu
                                     <Command>
                                         <CommandInput placeholder="Search products..." />
                                         <CommandList>
-                                            <CommandEmpty>No product found.</CommandEmpty>
+                                            <CommandEmpty>Produk tidak ditemukan. Hubungi tim SCM untuk menambahkan PN baru.</CommandEmpty>
                                             <CommandGroup>
                                                 {products.map(product => (
                                                     <CommandItem
@@ -2366,19 +2339,10 @@ export function QuotationForm({ customers, products, users, vendorQuotations, cu
                                     </Command>
                                 </PopoverContent>
                             </Popover>
-                            <ProductDialog
-                                trigger={
-                                    <Button
-                                        variant="outline"
-                                        size="icon"
-                                        className="shrink-0"
-                                    >
-                                        <Plus className="h-4 w-4" />
-                                    </Button>
-                                }
-                                onSuccess={() => router.refresh()}
-                            />
                         </div>
+                        <p className="text-xs text-muted-foreground">
+                            PN / produk belum tersedia di menu pencarian? Silakan hubungi tim <span className="font-semibold text-foreground">SCM</span> untuk menambahkan ke Master Produk.
+                        </p>
 
                         {/* Mobile Items View */}
                         <div className="md:hidden space-y-4">
