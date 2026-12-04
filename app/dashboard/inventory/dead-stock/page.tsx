@@ -9,9 +9,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Download, RefreshCw, Search, ArrowUpDown, ArrowUp, ArrowDown, DollarSign, Package, Clock, AlertTriangle, Layers } from "lucide-react"
-import { formatCurrency } from "@/lib/utils"
-import { formatCurrency as formatCurrencyShort } from "@/lib/formatters"
 import { Badge } from "@/components/ui/badge"
+
+function formatUsd(value: number): string {
+    return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    }).format(value)
+}
+
+function formatUsdShort(val: number): string {
+    if (val >= 1_000_000_000) return `$${(val / 1_000_000_000).toFixed(2)}B`
+    if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(2)}M`
+    if (val >= 1_000) return `$${(val / 1_000).toFixed(1)}K`
+    return formatUsd(val)
+}
 import { toast } from "sonner"
 import * as XLSX from "xlsx"
 import { ReportPieChart, ReportBarChart } from "@/components/reports/report-charts"
@@ -159,8 +173,8 @@ export default function DeadStockPage() {
     const kpiCards = report ? [
         {
             title: "Total Dead Stock Value",
-            value: formatCurrencyShort(report.summary.totalValue),
-            description: "Total modal yang tertahan",
+            value: formatUsdShort(report.summary.totalValue),
+            description: "Total modal yang tertahan (USD)",
             icon: DollarSign,
             colorClass: "text-rose-600 dark:text-rose-400",
             bgClass: "from-rose-500/10 via-rose-400/5 to-pink-500/10 border-rose-200/50 dark:from-rose-500/20 dark:via-rose-400/10 dark:to-pink-500/20",
@@ -191,7 +205,7 @@ export default function DeadStockPage() {
         },
         {
             title: "Highest Value Item",
-            value: formatCurrencyShort(report.summary.highestValueAmount),
+            value: formatUsdShort(report.summary.highestValueAmount),
             description: report.summary.highestValueItem?.length > 35
                 ? report.summary.highestValueItem.substring(0, 35) + "…"
                 : (report.summary.highestValueItem || "-"),
@@ -388,7 +402,7 @@ export default function DeadStockPage() {
                                     style={{ borderLeftColor: AGING_COLORS[idx % AGING_COLORS.length], borderLeftWidth: 4 }}
                                 >
                                     <div className="text-xs font-medium text-muted-foreground mb-1">{band.band}</div>
-                                    <div className="text-lg font-bold">{formatCurrencyShort(band.value)}</div>
+                                    <div className="text-lg font-bold">{formatUsdShort(band.value)}</div>
                                     <div className="text-xs text-muted-foreground">{band.count} SKU{band.count !== 1 ? "s" : ""}</div>
                                 </div>
                             ))}
@@ -508,7 +522,7 @@ export default function DeadStockPage() {
                                                 </TableCell>
                                                 <TableCell className="text-sm">{item.warehouseName}</TableCell>
                                                 <TableCell className="text-right tabular-nums">{item.quantity.toLocaleString()}</TableCell>
-                                                <TableCell className="text-right tabular-nums">{formatCurrency(item.value)}</TableCell>
+                                                <TableCell className="text-right tabular-nums">{formatUsd(item.value)}</TableCell>
                                                 <TableCell>
                                                     {item.lastMovementDate ? new Date(item.lastMovementDate).toLocaleDateString() : "Never"}
                                                 </TableCell>
@@ -565,7 +579,7 @@ export default function DeadStockPage() {
                                             </div>
                                             <div>
                                                 <div className="text-xs text-muted-foreground">Est. Value</div>
-                                                <div>{formatCurrency(item.value)}</div>
+                                                <div>{formatUsd(item.value)}</div>
                                             </div>
                                             <div>
                                                 <div className="text-xs text-muted-foreground">Last Movement</div>
