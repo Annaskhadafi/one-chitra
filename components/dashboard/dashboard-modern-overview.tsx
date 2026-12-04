@@ -97,15 +97,48 @@ const MONTH_NAMES: Record<string, string> = {
   "12": "Dec",
 }
 
+const FULL_MONTH_NAMES_ID: Record<string, string> = {
+  "01": "Januari",
+  "02": "Februari",
+  "03": "Maret",
+  "04": "April",
+  "05": "Mei",
+  "06": "Juni",
+  "07": "Juli",
+  "08": "Agustus",
+  "09": "September",
+  "10": "Oktober",
+  "11": "November",
+  "12": "Desember",
+}
+
+function formatTopCustomerPeriodLabel(period?: string): string {
+  if (!period) {
+    const now = new Date()
+    const monthKey = String(now.getMonth() + 1).padStart(2, "0")
+    return `Bulan ${FULL_MONTH_NAMES_ID[monthKey] ?? monthKey} ${now.getFullYear()}`
+  }
+
+  if (!period.includes(".")) {
+    return `Tahun ${period}`
+  }
+
+  const [monthStr, yearStr] = period.split(".")
+  const monthKey = monthStr.padStart(2, "0")
+  return `Bulan ${FULL_MONTH_NAMES_ID[monthKey] ?? monthStr} ${yearStr}`
+}
+
 export function DashboardModernOverview({
   stats,
   revenueVsForecastYtd = [],
   topCustomersLocCurr = [],
+  topCustomerPeriod,
   selectedRange = "this-month",
 }: {
   stats: DashboardStats
   revenueVsForecastYtd?: RevenueVsForecastPoint[]
   topCustomersLocCurr?: TopCustomerLocCurrPoint[]
+  topCustomerPeriod?: string
   selectedRange?: "this-week" | "this-month" | "this-quarter"
 }) {
   const router = useRouter()
@@ -189,6 +222,8 @@ export function DashboardModernOverview({
     customerName: item.customerName,
     revenue: Number(item.revenueInLocCurr || 0),
   }))
+
+  const topCustomerPeriodLabel = formatTopCustomerPeriodLabel(topCustomerPeriod)
 
   return (
     <div className="rounded-3xl border border-border bg-muted/40 p-4 md:p-5">
@@ -340,6 +375,9 @@ export function DashboardModernOverview({
             <Card className="border bg-card shadow-sm">
               <CardHeader className="pb-0">
                 <CardTitle className="text-xl">Top 5 Customer</CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  Periode: {topCustomerPeriodLabel} · Source: Dashboard Sales
+                </p>
               </CardHeader>
               <CardContent className="h-[320px] pt-4">
                 {financialGoalData.length === 0 ? (
@@ -357,7 +395,7 @@ export function DashboardModernOverview({
                         tickLine={false}
                         axisLine={false}
                       />
-                      <Tooltip formatter={(value: number) => [formatCompactCurrency(value), "Revenue Loc Curr"]} />
+                      <Tooltip formatter={(value: number) => [formatCompactCurrency(value), "Revenue"]} />
                       <Bar dataKey="revenue" fill="#4f46e5" radius={[0, 8, 8, 0]} maxBarSize={20} />
                     </BarChart>
                   </ResponsiveContainer>

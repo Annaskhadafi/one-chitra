@@ -39,6 +39,7 @@ export default async function DashboardPage({
         stats={stats}
         revenueVsForecastYtd={revenueVsForecastYtd}
         topCustomersLocCurr={topCustomersLocCurr}
+        topCustomerPeriod={period}
         selectedRange={selectedRange}
       />
     </div>

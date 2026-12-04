@@ -302,14 +302,14 @@ export async function fetchDashboardRevenueForecast(filters: DashboardRevenueFil
         ? chart.reduce((total, month) => total + month.revenue, 0)
         : chart.find(month => month.name === periodStr)?.revenue || 0;
 
-    // ─── L. Top 5 Customer by Revenue in Local Currency ───────────────────
+    // ─── L. Top 5 Customer by Revenue in Document Currency (Synced with Dashboard Sales) ───
     const topCustomersLocCurr = await db.select({
         customerName: salesRevenueSap.customerName,
-        revenueInLocCurr: sql<number>`SUM(COALESCE(${salesRevenueSap.revenueInLocCurr}, 0))`
+        revenueInLocCurr: sql<number>`SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0))`
     }).from(salesRevenueSap)
         .where(baseFilter)
         .groupBy(salesRevenueSap.customerName)
-        .orderBy(sql`SUM(COALESCE(${salesRevenueSap.revenueInLocCurr}, 0)) DESC`)
+        .orderBy(sql`SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0)) DESC`)
         .limit(5);
 
     const yearlyChartData = isYearlyView
