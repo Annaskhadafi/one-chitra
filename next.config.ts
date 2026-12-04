@@ -51,6 +51,9 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: true,
   },
   experimental: {
+    webpackMemoryOptimizations: true,
+    cpus: 1,
+    staticGenerationMaxConcurrency: 1,
     serverActions: {
       bodySizeLimit: '50mb',
     },

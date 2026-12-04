@@ -14,8 +14,9 @@ COPY . .
 # Set environment variables for build
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
-# Increase memory limit for large projects; use webpack (no --turbopack) for stable Docker builds
-ENV NODE_OPTIONS="--max-old-space-size=8192"
+# Increase memory limit safely for GitHub Actions runners; use webpack for stable Docker builds
+ARG NODE_OPTIONS="--max-old-space-size=4096"
+ENV NODE_OPTIONS=${NODE_OPTIONS}
 
 # Build using webpack (without --turbopack) for stable, memory-efficient Docker builds
 RUN npx next build --webpack
