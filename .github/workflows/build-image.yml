@@ -17,10 +17,14 @@ jobs:
 
       - name: Configure swap space for build stability
         run: |
-          sudo fallocate -l 4G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          free -h
+          if ! swapon --show | grep -q '/swapfile2'; then
+            sudo fallocate -l 4G /swapfile2
+            sudo chmod 600 /swapfile2
+            sudo mkswap /swapfile2
+            sudo swapon /swapfile2
+          fi
+          free -h
 
       - uses: docker/setup-buildx-action@v3
 
