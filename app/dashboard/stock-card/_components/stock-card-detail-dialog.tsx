@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react"
 import type { StockCardDetail, StockCardMovementHistoryItem } from "@/lib/stock-card"
 import type { StockCardMode } from "@/lib/stock-card-audit"
+import { formatStockCardMovementType } from "@/lib/stock-card-format"
 import {
     addAuditMovementAction,
     adjustAuditTargetQtyAction,
@@ -255,7 +256,7 @@ export function StockCardDetailDialog({
                                 <TableCell className="whitespace-nowrap text-xs">{item.movementDate || "-"}</TableCell>
                                 <TableCell>
                                     <Badge variant="outline" className="text-xs">
-                                        {item.type}
+                                        {formatStockCardMovementType(item.type, item.direction)}
                                     </Badge>
                                 </TableCell>
                                 <TableCell className="font-mono text-xs">{item.referenceNumber || "-"}</TableCell>

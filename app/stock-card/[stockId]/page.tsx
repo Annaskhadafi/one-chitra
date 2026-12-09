@@ -7,6 +7,7 @@ import { auth } from "@/lib/auth"
 import { getUserRoleCached } from "@/lib/rbac"
 import { getStockCardDetail } from "@/lib/stock-card"
 import { getAuditStockDetailByStockId, getStockCardActiveMode } from "@/lib/stock-card-audit"
+import { formatStockCardMovementType } from "@/lib/stock-card-format"
 import { ArrowDownLeft, ArrowUpRight, Boxes } from "lucide-react"
 
 export const dynamic = "force-dynamic"
@@ -183,7 +184,9 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
                                                     <tr key={mv.id} className="border-b border-slate-100">
                                                         <td className="py-2.5 pr-4 text-slate-700">{mv.movementDate || "-"}</td>
                                                         <td className="py-2.5 pr-4">
-                                                            <Badge variant="outline">{mv.type}</Badge>
+                                                            <Badge variant="outline">
+                                                                {formatStockCardMovementType(mv.type, mv.direction)}
+                                                            </Badge>
                                                         </td>
                                                         <td className="py-2.5 pr-4 font-mono text-xs text-slate-700">{mv.referenceNumber || "-"}</td>
                                                         <td className="py-2.5 pr-4 text-slate-600">{mv.notes || "-"}</td>
@@ -220,7 +223,9 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
                                                     <tr key={mv.id} className="border-b border-slate-100">
                                                         <td className="py-2.5 pr-4 text-slate-700">{mv.movementDate || "-"}</td>
                                                         <td className="py-2.5 pr-4">
-                                                            <Badge variant="outline">{mv.type}</Badge>
+                                                            <Badge variant="outline">
+                                                                {formatStockCardMovementType(mv.type, mv.direction)}
+                                                            </Badge>
                                                         </td>
                                                         <td className="py-2.5 pr-4 font-mono text-xs text-slate-700">{mv.referenceNumber || "-"}</td>
                                                         <td className="py-2.5 pr-4 text-slate-600">{mv.notes || "-"}</td>
