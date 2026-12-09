@@ -28,6 +28,7 @@ type StockCardAuditImportDialogProps = {
     open: boolean
     onOpenChange: (open: boolean) => void
     onImported: () => void
+    onImportRows?: (rows: AuditCsvImportRow[]) => Promise<{ success: boolean; importedCount: number; error?: string }>
 }
 
 const TARGET_FIELDS = [
@@ -109,6 +110,7 @@ export function StockCardAuditImportDialog({
     open,
     onOpenChange,
     onImported,
+    onImportRows,
 }: StockCardAuditImportDialogProps) {
     const [headers, setHeaders] = useState<string[]>([])
     const [rawRows, setRawRows] = useState<string[][]>([])
@@ -239,7 +241,9 @@ export function StockCardAuditImportDialog({
 
         startTransition(async () => {
             try {
-                const res = await importAuditCsvAction(mappedRows)
+                const res = onImportRows
+                    ? await onImportRows(mappedRows)
+                    : await importAuditCsvAction(mappedRows)
                 if (!res.success) {
                     toast.error(res.error || "Import gagal")
                     return

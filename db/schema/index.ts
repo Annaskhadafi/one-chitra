@@ -313,3 +313,13 @@ export {
     stockCardAuditMovementsRelations,
 } from "./stock-card-audit";
 
+// Multi-Tenant Warehouse Audit Portal
+export {
+    warehouseTenants,
+    warehouseTenantWarehouses,
+    warehouseTenantUsers,
+    warehouseTenantsRelations,
+    warehouseTenantWarehousesRelations,
+    warehouseTenantUsersRelations,
+} from "./warehouse-tenants";
+

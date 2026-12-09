@@ -56,6 +56,8 @@ import {
 import { toast } from "sonner"
 import { StockCardDetailDialog } from "./stock-card-detail-dialog"
 import { StockCardAuditImportDialog } from "./stock-card-audit-import-dialog"
+import { WarehouseTenantManager } from "./warehouse-tenant-manager"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 type StockCardManagerProps = {
     initialItems: StockCardCatalogItem[]
@@ -317,7 +319,7 @@ export function StockCardManager({
         setDetailOpen(true)
     }
 
-    return (
+    const stockCardContent = (
         <div className="space-y-6">
             <Card className={activeMode === "audit" ? "border-amber-300 bg-amber-50/40" : "border-slate-200"}>
                 <CardContent className="flex flex-col gap-4 py-4 md:flex-row md:items-center md:justify-between">
@@ -736,5 +738,24 @@ export function StockCardManager({
                 onImported={() => void refreshDashboardData()}
             />
         </div>
+    )
+
+    if (!canManageAudit) {
+        return stockCardContent
+    }
+
+    return (
+        <Tabs defaultValue="stock-card" className="space-y-6">
+            <TabsList>
+                <TabsTrigger value="stock-card">Stock Card &amp; Audit</TabsTrigger>
+                <TabsTrigger value="tenants">Tenant &amp; User Portal (warehouse.chitraparatama.com)</TabsTrigger>
+            </TabsList>
+            <TabsContent value="stock-card" className="mt-0">
+                {stockCardContent}
+            </TabsContent>
+            <TabsContent value="tenants" className="mt-0">
+                <WarehouseTenantManager />
+            </TabsContent>
+        </Tabs>
     )
 }

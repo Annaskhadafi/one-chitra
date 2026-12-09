@@ -1,6 +1,8 @@
+import Link from "next/link"
 import { headers } from "next/headers"
 import { notFound } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { auth } from "@/lib/auth"
@@ -8,7 +10,10 @@ import { getUserRoleCached } from "@/lib/rbac"
 import { getStockCardDetail } from "@/lib/stock-card"
 import { getAuditStockDetailByStockId, getStockCardActiveMode } from "@/lib/stock-card-audit"
 import { formatStockCardMovementType } from "@/lib/stock-card-format"
-import { ArrowDownLeft, ArrowUpRight, Boxes } from "lucide-react"
+import { isWarehousePortalHost } from "@/lib/warehouse-host"
+import { canUserInputForWarehouseInPortal } from "@/lib/warehouse-tenant"
+import { ArrowDownLeft, ArrowUpRight, Boxes, LogIn } from "lucide-react"
+import { ScanMobileMovementForm } from "./_components/scan-mobile-movement-form"
 
 export const dynamic = "force-dynamic"
 
@@ -16,16 +21,30 @@ type StockCardDetailPageProps = {
     params: Promise<{ stockId: string }> | { stockId: string }
 }
 
-async function checkIsAdmin(): Promise<boolean> {
+async function getViewerAuthInfo(warehouseId?: number | null) {
     try {
+        const reqHeaders = await headers()
+        const rawHost = reqHeaders.get("x-forwarded-host") ?? reqHeaders.get("host")
+        const loginBase = isWarehousePortalHost(rawHost) ? "/login" : "/warehouse-portal/login"
+
         const session = await auth.api.getSession({
-            headers: await headers(),
+            headers: reqHeaders,
         })
-        if (!session?.user?.id) return false
-        const role = await getUserRoleCached(session.user.id)
-        return Boolean(role && role.toLowerCase().includes("admin"))
+        if (!session?.user?.id) {
+            return { isLoggedIn: false, isAdmin: false, canInputAudit: false, loginBase }
+        }
+        const [role, portalAccess] = await Promise.all([
+            getUserRoleCached(session.user.id),
+            canUserInputForWarehouseInPortal(session.user.id, warehouseId),
+        ])
+        return {
+            isLoggedIn: true,
+            isAdmin: Boolean(role && role.toLowerCase().includes("admin")),
+            canInputAudit: portalAccess.allowed,
+            loginBase,
+        }
     } catch {
-        return false
+        return { isLoggedIn: false, isAdmin: false, canInputAudit: false, loginBase: "/warehouse-portal/login" }
     }
 }
 
@@ -37,23 +56,25 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
         notFound()
     }
 
-    const [activeMode, isAdmin] = await Promise.all([
-        getStockCardActiveMode(),
-        checkIsAdmin(),
-    ])
+    const activeMode = await getStockCardActiveMode()
 
     const detail =
         activeMode === "audit"
             ? await getAuditStockDetailByStockId(stockId)
             : await getStockCardDetail(stockId)
 
+    const viewer = await getViewerAuthInfo(detail?.warehouseId)
+    const isAdmin = viewer.isAdmin
+
+    const auditDetailForInput =
+        activeMode === "audit" ? detail : await getAuditStockDetailByStockId(stockId)
+
     if (!detail) {
         if (activeMode === "audit") {
             return (
                 <div className="min-h-screen bg-slate-50 px-4 py-12">
                     <div className="mx-auto max-w-xl rounded-2xl border bg-white p-8 text-center shadow-sm">
-                        {isAdmin && <Badge variant="warning">Mode Audit Aktif</Badge>}
-                        <h1 className="mt-4 text-xl font-bold text-slate-900">
+                        <h1 className="text-xl font-bold text-slate-900">
                             Data Stock Card Belum Tersedia untuk Stock ID #{stockId}
                         </h1>
                         <p className="mt-2 text-sm text-slate-600">
@@ -74,9 +95,6 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
                         {isAdmin && (
                             <div className="mb-2 flex flex-wrap items-center gap-2">
                                 <Badge variant="outline">Stock Card</Badge>
-                                <Badge variant={activeMode === "audit" ? "warning" : "default"}>
-                                    {activeMode === "audit" ? "Versi Audit" : "Versi Original"}
-                                </Badge>
                                 <Badge variant="secondary">{detail.warehouseType || "Warehouse"}</Badge>
                             </div>
                         )}
@@ -145,6 +163,24 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
                         </CardContent>
                     </Card>
                 </div>
+
+                {viewer.isLoggedIn && viewer.canInputAudit && auditDetailForInput?.auditStockId ? (
+                    <ScanMobileMovementForm auditStockId={auditDetailForInput.auditStockId} />
+                ) : !viewer.isLoggedIn ? (
+                    <Card className="border-slate-200/70 bg-white/80">
+                        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="text-sm text-slate-600">
+                                Apakah Anda auditor gudang? Login untuk mencatat Barang Masuk / Keluar langsung dari scan ini.
+                            </div>
+                            <Button asChild size="sm" className="w-fit gap-1.5 bg-emerald-600 hover:bg-emerald-700">
+                                <Link href={`${viewer.loginBase}?callbackUrl=/stock-card/${stockId}`}>
+                                    <LogIn className="h-4 w-4" />
+                                    Login Auditor
+                                </Link>
+                            </Button>
+                        </CardContent>
+                    </Card>
+                ) : null}
 
                 <Card className="border-slate-200/70">
                     <CardHeader>

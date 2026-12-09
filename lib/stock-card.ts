@@ -12,7 +12,7 @@ import {
     stockMovements,
     warehouses,
 } from "@/db/schema"
-import { getCanonicalAppUrl } from "@/lib/app-url"
+import { getWarehousePortalUrl } from "@/lib/app-url"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
 
 export interface StockCardCatalogItem {
@@ -231,7 +231,7 @@ async function getStockCardBaseRows(options: StockCardQueryOptions = {}) {
 }
 
 export function getStockCardScanUrl(stockId: number) {
-    return `${getCanonicalAppUrl()}/stock-card/${stockId}`
+    return `${getWarehousePortalUrl()}/stock-card/${stockId}`
 }
 
 export async function getStockCardCatalog(warehouseIds?: number[] | null) {

@@ -1,4 +1,5 @@
 const CANONICAL_APP_URL = "https://one.chitraparatama.com"
+const WAREHOUSE_PORTAL_URL = process.env.NEXT_PUBLIC_WAREHOUSE_PORTAL_URL || "https://warehouse.chitraparatama.com"
 
 function stripTrailingSlash(value: string) {
     return value.replace(/\/+$/, "")
@@ -6,6 +7,10 @@ function stripTrailingSlash(value: string) {
 
 export function getCanonicalAppUrl() {
     return stripTrailingSlash(CANONICAL_APP_URL)
+}
+
+export function getWarehousePortalUrl() {
+    return stripTrailingSlash(WAREHOUSE_PORTAL_URL)
 }
 
 export function toCanonicalAppUrl(value?: string | null, fallbackPath = "/dashboard") {
