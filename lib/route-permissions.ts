@@ -75,7 +75,7 @@ export const dashboardRoutePermissionRules: DashboardRoutePermissionRule[] = [
     { prefix: "/dashboard/settings/email", resource: "email-settings" },
     { prefix: "/dashboard/settings/navbar", resource: "admin" },
     { prefix: "/dashboard/stock-alerts", resource: "stock-alerts" },
-    { prefix: "/dashboard/stock-card", resource: "stocks" },
+    { prefix: "/dashboard/stock-card", resource: "stock-card" },
     { prefix: "/dashboard/stock-movements", resource: "stock-movements" },
     { prefix: "/dashboard/stock-opname-aktual", resource: "stock-opname-aktual" },
     { prefix: "/dashboard/stock-opname", resource: "stock-opname" },

@@ -214,7 +214,7 @@ export const navigationConfig: NavSection[] = [
                     {
                         title: "Stock Card",
                         url: "/dashboard/stock-card",
-                        resource: "stocks",
+                        resource: "stock-card",
                     },
                     {
                         title: "Stock SAP New",

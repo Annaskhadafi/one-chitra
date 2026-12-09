@@ -304,3 +304,12 @@ export * from "./approval-quotation-engine";
 // WhatsApp Center & Bot AI
 export * from "./whatsapp";
 
+// Stock Card Audit Mode
+export {
+    stockCardAuditSettings,
+    stockCardAuditStocks,
+    stockCardAuditMovements,
+    stockCardAuditStocksRelations,
+    stockCardAuditMovementsRelations,
+} from "./stock-card-audit";
+

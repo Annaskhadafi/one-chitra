@@ -1,8 +1,12 @@
 import { notFound } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { getStockCardDetail } from "@/lib/stock-card"
-import { Boxes, CalendarClock, MapPin, Users } from "lucide-react"
+import { getAuditStockDetailByStockId, getStockCardActiveMode } from "@/lib/stock-card-audit"
+import { ArrowDownLeft, ArrowUpRight, Boxes, CalendarClock, MapPin, Users } from "lucide-react"
+
+export const dynamic = "force-dynamic"
 
 type StockCardDetailPageProps = {
     params: Promise<{ stockId: string }> | { stockId: string }
@@ -42,9 +46,28 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
         notFound()
     }
 
-    const detail = await getStockCardDetail(stockId)
+    const activeMode = await getStockCardActiveMode()
+    const detail =
+        activeMode === "audit"
+            ? await getAuditStockDetailByStockId(stockId)
+            : await getStockCardDetail(stockId)
 
     if (!detail) {
+        if (activeMode === "audit") {
+            return (
+                <div className="min-h-screen bg-slate-50 px-4 py-12">
+                    <div className="mx-auto max-w-xl rounded-2xl border bg-white p-8 text-center shadow-sm">
+                        <Badge variant="warning">Mode Audit Aktif</Badge>
+                        <h1 className="mt-4 text-xl font-bold text-slate-900">
+                            Data Audit Belum Tersedia untuk Stock ID #{stockId}
+                        </h1>
+                        <p className="mt-2 text-sm text-slate-600">
+                            Barcode ini belum memiliki data pada tabel Stock Card Audit. Silakan hubungi Admin untuk melakukan Tarik Stock SAP atau Import CSV Audit.
+                        </p>
+                    </div>
+                </div>
+            )
+        }
         notFound()
     }
 
@@ -55,6 +78,9 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
                     <div>
                         <div className="mb-2 flex flex-wrap items-center gap-2">
                             <Badge variant="outline">Stock Card</Badge>
+                            <Badge variant={activeMode === "audit" ? "warning" : "default"}>
+                                {activeMode === "audit" ? "Versi Audit" : "Versi Original"}
+                            </Badge>
                             <Badge variant="secondary">{detail.warehouseType || "Warehouse"}</Badge>
                         </div>
                         <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
@@ -74,7 +100,7 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
                 <div className="grid gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-4">
                     <Card className="border-blue-200/60 bg-blue-50/70">
                         <CardHeader className="pb-3">
-                            <CardDescription>Warehouse</CardDescription>
+                            <CardDescription>Nama Warehouse</CardDescription>
                             <CardTitle className="text-lg">
                                 {detail.warehouseCode}
                             </CardTitle>
@@ -86,40 +112,139 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
 
                     <Card className="border-emerald-200/60 bg-emerald-50/70">
                         <CardHeader className="pb-3">
+                            <CardDescription>Total Barang Masuk</CardDescription>
+                            <CardTitle className="text-lg text-emerald-800">
+                                +{detail.totalIn.toLocaleString("id-ID")}
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="text-sm text-slate-600">
+                            Akumulasi histori barang masuk
+                        </CardContent>
+                    </Card>
+
+                    <Card className="border-rose-200/60 bg-rose-50/70">
+                        <CardHeader className="pb-3">
+                            <CardDescription>Total Barang Keluar</CardDescription>
+                            <CardTitle className="text-lg text-rose-800">
+                                -{detail.totalOut.toLocaleString("id-ID")}
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="text-sm text-slate-600">
+                            Akumulasi histori barang keluar
+                        </CardContent>
+                    </Card>
+
+                    <Card className="border-indigo-200/60 bg-indigo-50/70">
+                        <CardHeader className="pb-3">
                             <CardDescription>Qty Saat Ini</CardDescription>
-                            <CardTitle className="text-lg">
+                            <CardTitle className="text-lg text-indigo-900">
                                 {detail.currentQty.toLocaleString("id-ID")}
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="text-sm text-slate-600">
-                            Qty pada warehouse sticker ini
-                        </CardContent>
-                    </Card>
-
-                    <Card className="border-amber-200/60 bg-amber-50/70">
-                        <CardHeader className="pb-3">
-                            <CardDescription>Total Semua Warehouse</CardDescription>
-                            <CardTitle className="text-lg">
-                                {detail.totalQtyAllWarehouses.toLocaleString("id-ID")}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="text-sm text-slate-600">
-                            Akumulasi stok material yang sama
-                        </CardContent>
-                    </Card>
-
-                    <Card className="border-violet-200/60 bg-violet-50/70">
-                        <CardHeader className="pb-3">
-                            <CardDescription>Customer Tercatat</CardDescription>
-                            <CardTitle className="text-lg">
-                                {detail.uniqueCustomerCount.toLocaleString("id-ID")}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="text-sm text-slate-600">
-                            Update terakhir {detail.latestDeliveryDate || "-"}
+                            {activeMode === "audit"
+                                ? `Saldo Awal ${detail.openingQty ?? 0} + Masuk - Keluar`
+                                : `Total Semua Warehouse: ${detail.totalQtyAllWarehouses.toLocaleString("id-ID")}`}
                         </CardContent>
                     </Card>
                 </div>
+
+                <Card className="border-slate-200/70">
+                    <CardHeader>
+                        <CardTitle className="text-lg">History Masuk &amp; History Keluar</CardTitle>
+                        <CardDescription>
+                            Riwayat pergerakan barang yang sinkron dengan Qty Saat Ini ({detail.currentQty.toLocaleString("id-ID")}).
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <Tabs defaultValue="in" className="w-full">
+                            <TabsList className="grid w-full grid-cols-2">
+                                <TabsTrigger value="in" className="gap-2">
+                                    <ArrowDownLeft className="h-4 w-4 text-emerald-600" />
+                                    History Masuk ({detail.inHistory.length})
+                                </TabsTrigger>
+                                <TabsTrigger value="out" className="gap-2">
+                                    <ArrowUpRight className="h-4 w-4 text-rose-600" />
+                                    History Keluar ({detail.outHistory.length})
+                                </TabsTrigger>
+                            </TabsList>
+
+                            <TabsContent value="in" className="mt-4">
+                                {detail.inHistory.length ? (
+                                    <div className="overflow-x-auto">
+                                        <table className="min-w-full text-sm">
+                                            <thead>
+                                                <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+                                                    <th className="pb-2 pr-4 font-medium">Tanggal</th>
+                                                    <th className="pb-2 pr-4 font-medium">Tipe</th>
+                                                    <th className="pb-2 pr-4 font-medium">Referensi</th>
+                                                    <th className="pb-2 pr-4 font-medium">Catatan</th>
+                                                    <th className="pb-2 text-right font-medium">Qty</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {detail.inHistory.map((mv) => (
+                                                    <tr key={mv.id} className="border-b border-slate-100">
+                                                        <td className="py-2.5 pr-4 text-slate-700">{mv.movementDate || "-"}</td>
+                                                        <td className="py-2.5 pr-4">
+                                                            <Badge variant="outline">{mv.type}</Badge>
+                                                        </td>
+                                                        <td className="py-2.5 pr-4 font-mono text-xs text-slate-700">{mv.referenceNumber || "-"}</td>
+                                                        <td className="py-2.5 pr-4 text-slate-600">{mv.notes || "-"}</td>
+                                                        <td className="py-2.5 text-right font-semibold text-emerald-700">
+                                                            +{mv.quantity.toLocaleString("id-ID")}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ) : (
+                                    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 py-8 text-center text-sm text-slate-500">
+                                        Belum ada history barang masuk.
+                                    </div>
+                                )}
+                            </TabsContent>
+
+                            <TabsContent value="out" className="mt-4">
+                                {detail.outHistory.length ? (
+                                    <div className="overflow-x-auto">
+                                        <table className="min-w-full text-sm">
+                                            <thead>
+                                                <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+                                                    <th className="pb-2 pr-4 font-medium">Tanggal</th>
+                                                    <th className="pb-2 pr-4 font-medium">Tipe</th>
+                                                    <th className="pb-2 pr-4 font-medium">Referensi</th>
+                                                    <th className="pb-2 pr-4 font-medium">Catatan</th>
+                                                    <th className="pb-2 text-right font-medium">Qty</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {detail.outHistory.map((mv) => (
+                                                    <tr key={mv.id} className="border-b border-slate-100">
+                                                        <td className="py-2.5 pr-4 text-slate-700">{mv.movementDate || "-"}</td>
+                                                        <td className="py-2.5 pr-4">
+                                                            <Badge variant="outline">{mv.type}</Badge>
+                                                        </td>
+                                                        <td className="py-2.5 pr-4 font-mono text-xs text-slate-700">{mv.referenceNumber || "-"}</td>
+                                                        <td className="py-2.5 pr-4 text-slate-600">{mv.notes || "-"}</td>
+                                                        <td className="py-2.5 text-right font-semibold text-rose-700">
+                                                            -{mv.quantity.toLocaleString("id-ID")}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ) : (
+                                    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 py-8 text-center text-sm text-slate-500">
+                                        Belum ada history barang keluar.
+                                    </div>
+                                )}
+                            </TabsContent>
+                        </Tabs>
+                    </CardContent>
+                </Card>
 
                 <div className="grid gap-4 sm:gap-6 lg:grid-cols-[1.1fr_1.9fr]">
                     <Card className="border-slate-200/70">

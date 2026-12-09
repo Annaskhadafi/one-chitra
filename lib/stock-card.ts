@@ -9,6 +9,7 @@ import {
     salesOrders,
     salesRevenueSap,
     stockLevels,
+    stockMovements,
     warehouses,
 } from "@/db/schema"
 import { getCanonicalAppUrl } from "@/lib/app-url"
@@ -25,9 +26,28 @@ export interface StockCardCatalogItem {
     warehouseCode: string
     warehouseName: string | null
     warehouseType: string | null
+    totalIn: number
+    totalOut: number
     currentQty: number
     totalQtyAllWarehouses: number
     scanUrl: string
+    mode?: "original" | "audit"
+    auditStockId?: number | null
+    openingQty?: number
+    sapQty?: number
+    variance?: number
+}
+
+export interface StockCardMovementHistoryItem {
+    id: number
+    direction: "IN" | "OUT"
+    quantity: number
+    type: string
+    referenceNumber: string | null
+    notes: string | null
+    warehouseLabel: string | null
+    movementDate: string | null
+    sortTimestamp: number
 }
 
 export interface StockCardHistoryItem {
@@ -53,6 +73,8 @@ export interface StockCardWarehouseStock {
 export interface StockCardDetail extends StockCardCatalogItem {
     warehouseStocks: StockCardWarehouseStock[]
     history: StockCardHistoryItem[]
+    inHistory: StockCardMovementHistoryItem[]
+    outHistory: StockCardMovementHistoryItem[]
     uniqueCustomerCount: number
     latestDeliveryDate: string | null
 }
@@ -68,6 +90,8 @@ type StockCardBaseRow = {
     warehouseCode: string
     warehouseName: string | null
     warehouseType: string | null
+    totalIn: number
+    totalOut: number
     currentQty: number
     totalQtyAllWarehouses: number
 }
@@ -112,9 +136,12 @@ function toNumber(value: number | string | null | undefined) {
 function mapBaseRow(row: StockCardBaseRow): StockCardCatalogItem {
     return {
         ...row,
+        totalIn: toNumber(row.totalIn),
+        totalOut: toNumber(row.totalOut),
         currentQty: toNumber(row.currentQty),
         totalQtyAllWarehouses: toNumber(row.totalQtyAllWarehouses),
         scanUrl: getStockCardScanUrl(row.stockId),
+        mode: "original",
     }
 }
 
@@ -136,6 +163,21 @@ async function getStockCardBaseRows(options: StockCardQueryOptions = {}) {
         .groupBy(stockLevels.productId)
         .as("aggregated_stock")
 
+    const aggregatedMovements = db
+        .select({
+            productId: stockMovements.productId,
+            warehouseId: stockMovements.warehouseId,
+            totalIn: sql<number>`coalesce(sum(case when ${stockMovements.quantity} > 0 then ${stockMovements.quantity} else 0 end), 0)`
+                .mapWith(Number)
+                .as("total_in"),
+            totalOut: sql<number>`coalesce(sum(case when ${stockMovements.quantity} < 0 then abs(${stockMovements.quantity}) else 0 end), 0)`
+                .mapWith(Number)
+                .as("total_out"),
+        })
+        .from(stockMovements)
+        .groupBy(stockMovements.productId, stockMovements.warehouseId)
+        .as("aggregated_movements")
+
     const baseQuery = db
         .select({
             stockId: stockLevels.id,
@@ -148,6 +190,8 @@ async function getStockCardBaseRows(options: StockCardQueryOptions = {}) {
             warehouseCode: warehouses.sloc,
             warehouseName: warehouses.description,
             warehouseType: warehouses.type,
+            totalIn: sql<number>`coalesce(${aggregatedMovements.totalIn}, 0)`.mapWith(Number),
+            totalOut: sql<number>`coalesce(${aggregatedMovements.totalOut}, 0)`.mapWith(Number),
             currentQty: stockLevels.totalStock,
             totalQtyAllWarehouses: aggregatedStock.totalQtyAllWarehouses,
         })
@@ -155,6 +199,13 @@ async function getStockCardBaseRows(options: StockCardQueryOptions = {}) {
         .innerJoin(products, eq(stockLevels.productId, products.id))
         .innerJoin(warehouses, eq(stockLevels.warehouseId, warehouses.id))
         .leftJoin(aggregatedStock, eq(stockLevels.productId, aggregatedStock.productId))
+        .leftJoin(
+            aggregatedMovements,
+            and(
+                eq(stockLevels.productId, aggregatedMovements.productId),
+                eq(stockLevels.warehouseId, aggregatedMovements.warehouseId),
+            ),
+        )
 
     const filters = []
 
@@ -208,7 +259,7 @@ export async function getStockCardDetail(stockId: number) {
         return null
     }
 
-    const [warehouseStocksRaw, deliveryHistoryRaw, orderHistoryRaw] = await Promise.all([
+    const [warehouseStocksRaw, deliveryHistoryRaw, orderHistoryRaw, movementHistoryRaw] = await Promise.all([
         db.query.stockLevels.findMany({
             where: eq(stockLevels.productId, baseRow.productId),
             with: {
@@ -258,6 +309,24 @@ export async function getStockCardDetail(stockId: number) {
             .where(eq(salesRevenueSap.materialNo, baseRow.materialNumber))
             .orderBy(desc(salesRevenueSap.billingDate))
             .limit(12),
+        db
+            .select({
+                id: stockMovements.id,
+                quantity: stockMovements.quantity,
+                type: stockMovements.type,
+                referenceNumber: stockMovements.referenceNumber,
+                notes: stockMovements.notes,
+                createdAt: stockMovements.createdAt,
+            })
+            .from(stockMovements)
+            .where(
+                and(
+                    eq(stockMovements.productId, baseRow.productId),
+                    eq(stockMovements.warehouseId, baseRow.warehouseId),
+                ),
+            )
+            .orderBy(desc(stockMovements.createdAt))
+            .limit(100),
     ])
 
     const warehouseStocks: StockCardWarehouseStock[] = warehouseStocksRaw.map((row) => ({
@@ -300,12 +369,44 @@ export async function getStockCardDetail(stockId: number) {
         .sort((left, right) => right.sortTimestamp - left.sortTimestamp)
         .slice(0, 20)
 
+    const warehouseLabel = baseRow.warehouseCode
+        ? `${baseRow.warehouseCode}${baseRow.warehouseName ? ` - ${baseRow.warehouseName}` : ""}`
+        : baseRow.warehouseName || null
+
+    const inHistory: StockCardMovementHistoryItem[] = []
+    const outHistory: StockCardMovementHistoryItem[] = []
+
+    for (const row of movementHistoryRaw) {
+        const rawQty = toNumber(row.quantity)
+        if (rawQty === 0) continue
+
+        const item: StockCardMovementHistoryItem = {
+            id: row.id,
+            direction: rawQty > 0 ? "IN" : "OUT",
+            quantity: Math.abs(rawQty),
+            type: row.type,
+            referenceNumber: row.referenceNumber || null,
+            notes: row.notes || null,
+            warehouseLabel,
+            movementDate: formatDate(row.createdAt),
+            sortTimestamp: toTimestamp(row.createdAt),
+        }
+
+        if (rawQty > 0) {
+            inHistory.push(item)
+        } else {
+            outHistory.push(item)
+        }
+    }
+
     const uniqueCustomerCount = new Set(history.map((item) => item.customerName.trim()).filter(Boolean)).size
 
     return {
         ...mapBaseRow(baseRow),
         warehouseStocks,
         history,
+        inHistory,
+        outHistory,
         uniqueCustomerCount,
         latestDeliveryDate: history[0]?.deliveryDate || null,
     } satisfies StockCardDetail
