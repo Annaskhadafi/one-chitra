@@ -191,6 +191,12 @@ export function WarehouseTenantManager() {
     const toggleIdInList = (list: number[], id: number) =>
         list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
 
+    const portalLoginUrl =
+        typeof window !== "undefined" &&
+        (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+            ? "http://warehouse.localhost:3000/login"
+            : "https://warehouse.chitraparatama.com/login"
+
     return (
         <div className="space-y-6">
             <Card>
@@ -201,15 +207,16 @@ export function WarehouseTenantManager() {
                             Manajemen Tenant &amp; User Portal Warehouse
                         </CardTitle>
                         <CardDescription>
-                            Atur tenant, cakupan warehouse, dan user auditor untuk portal terpisah{" "}
+                            Semua user ONE-CHITRA dapat login di{" "}
                             <span className="font-mono font-medium text-foreground">warehouse.chitraparatama.com</span>.
+                            Atur tenant di sini untuk membatasi gudang atau menetapkan peran Admin Tenant.
                         </CardDescription>
                     </div>
                     <div className="flex flex-wrap gap-2">
                         <Button asChild variant="outline" size="sm" className="gap-1.5">
-                            <a href="/warehouse-portal/login" target="_blank" rel="noopener noreferrer">
+                            <a href={portalLoginUrl} target="_blank" rel="noopener noreferrer">
                                 <ExternalLink className="h-4 w-4" />
-                                Preview Portal Login
+                                Buka Portal Warehouse
                             </a>
                         </Button>
                         <Button type="button" size="sm" onClick={() => setCreateOpen(true)} className="gap-1.5">

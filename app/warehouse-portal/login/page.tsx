@@ -8,7 +8,18 @@ import { checkWarehouseLoginMembershipAction } from "@/app/actions/warehouse-por
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Loader2, Lock, Mail, QrCode, ShieldCheck, Warehouse } from "lucide-react"
+import {
+    ArrowLeftRight,
+    CheckCircle2,
+    Eye,
+    EyeOff,
+    Loader2,
+    Lock,
+    Mail,
+    QrCode,
+    ShieldCheck,
+    Warehouse,
+} from "lucide-react"
 import { toast } from "sonner"
 
 function WarehouseLoginForm() {
@@ -16,6 +27,7 @@ function WarehouseLoginForm() {
     const searchParams = useSearchParams()
     const [email, setEmail] = useState("")
     const [password, setPassword] = useState("")
+    const [showPassword, setShowPassword] = useState(false)
     const [loading, setLoading] = useState(false)
     const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -39,12 +51,12 @@ function WarehouseLoginForm() {
             const membership = await checkWarehouseLoginMembershipAction()
             if (!membership.allowed) {
                 await authClient.signOut()
-                setErrorMsg(membership.error || "Akun tidak memiliki akses Tenant Warehouse")
+                setErrorMsg(membership.error || "Akun tidak memiliki akses ke Portal Warehouse")
                 setLoading(false)
                 return
             }
 
-            toast.success(`Selamat datang di Portal Audit (${membership.tenantName})`)
+            toast.success(`Berhasil masuk (${membership.tenantName})`)
 
             const callbackUrl = searchParams.get("callbackUrl")
             const isWarehouseHost =
@@ -67,35 +79,89 @@ function WarehouseLoginForm() {
     }
 
     return (
-        <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-900 via-slate-900 to-slate-950 flex flex-col justify-between px-4 py-8 text-slate-100">
-            <div className="mx-auto w-full max-w-md pt-4 sm:pt-10">
-                <div className="mb-8 flex flex-col items-center text-center">
-                    <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/20 ring-1 ring-emerald-400/40 shadow-lg shadow-emerald-950/50">
-                        <Warehouse className="h-8 w-8 text-emerald-400" />
+        <div
+            className="min-h-screen w-full flex flex-col justify-between px-4 py-8 sm:px-6 lg:px-8 text-slate-100"
+            style={{
+                background:
+                    "radial-gradient(circle at 15% 15%, rgba(16, 185, 129, 0.24), transparent 45%), radial-gradient(circle at 85% 80%, rgba(14, 165, 233, 0.20), transparent 45%), #020617",
+            }}
+        >
+            <div className="mx-auto my-auto grid w-full max-w-5xl items-center gap-8 lg:grid-cols-[1.1fr_0.9fr] lg:gap-12">
+                {/* Left Branding & Feature Highlights */}
+                <div className="space-y-6 text-center lg:text-left">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-emerald-300">
+                        <Warehouse className="h-4 w-4 text-emerald-400" />
+                        warehouse.chitraparatama.com
                     </div>
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-                        <QrCode className="h-3.5 w-3.5" />
-                        Warehouse Audit Portal
+
+                    <div className="space-y-3">
+                        <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">
+                            Warehouse Audit{" "}
+                            <span className="text-emerald-400">&amp; Stock Card</span>
+                        </h1>
+                        <p className="mx-auto max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base lg:mx-0">
+                            Portal khusus pemantauan Stock Card, pencatatan barang masuk &amp; keluar versi mobile, serta verifikasi QR barcode gudang secara real-time.
+                        </p>
                     </div>
-                    <h1 className="mt-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                        Stock Card Mobile &amp; Audit
-                    </h1>
-                    <p className="mt-1.5 text-sm text-slate-400">
-                        Masuk menggunakan akun auditor yang telah didaftarkan untuk mencatat barang masuk &amp; keluar.
-                    </p>
+
+                    <div className="hidden gap-3 sm:grid sm:grid-cols-3 lg:grid-cols-1 lg:max-w-md">
+                        <div className="flex items-start gap-3 rounded-2xl border border-slate-800/90 bg-slate-900/60 p-3.5 backdrop-blur">
+                            <div className="rounded-xl bg-emerald-500/15 p-2 text-emerald-400">
+                                <ArrowLeftRight className="h-5 w-5" />
+                            </div>
+                            <div className="text-left">
+                                <div className="text-sm font-semibold text-white">Input Masuk &amp; Keluar Mobile</div>
+                                <div className="text-xs text-slate-400">Sinkron otomatis dengan Qty Saat Ini</div>
+                            </div>
+                        </div>
+
+                        <div className="flex items-start gap-3 rounded-2xl border border-slate-800/90 bg-slate-900/60 p-3.5 backdrop-blur">
+                            <div className="rounded-xl bg-sky-500/15 p-2 text-sky-400">
+                                <QrCode className="h-5 w-5" />
+                            </div>
+                            <div className="text-left">
+                                <div className="text-sm font-semibold text-white">Integrasi QR Barcode</div>
+                                <div className="text-xs text-slate-400">Scan stiker gudang &amp; catat langsung</div>
+                            </div>
+                        </div>
+
+                        <div className="flex items-start gap-3 rounded-2xl border border-slate-800/90 bg-slate-900/60 p-3.5 backdrop-blur">
+                            <div className="rounded-xl bg-amber-500/15 p-2 text-amber-400">
+                                <CheckCircle2 className="h-5 w-5" />
+                            </div>
+                            <div className="text-left">
+                                <div className="text-sm font-semibold text-white">Akun Terintegrasi ONE-CHITRA</div>
+                                <div className="text-xs text-slate-400">Login langsung dengan akun ONE-CHITRA Anda</div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
-                <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl backdrop-blur sm:p-8">
-                    <form onSubmit={handleSubmit} className="space-y-5">
+                {/* Right Login Card */}
+                <div className="mx-auto w-full max-w-md rounded-3xl border border-slate-200/10 bg-white p-6 text-slate-900 shadow-2xl sm:p-8">
+                    <div className="mb-6 space-y-1.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                            <ShieldCheck className="h-4 w-4" />
+                            Portal Login
+                        </div>
+                        <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+                            Masuk ke Portal Audit
+                        </h2>
+                        <p className="text-sm text-slate-500">
+                            Gunakan email dan password akun ONE-CHITRA Anda.
+                        </p>
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="space-y-4">
                         {errorMsg && (
-                            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
                                 {errorMsg}
                             </div>
                         )}
 
-                        <div className="space-y-2">
-                            <Label htmlFor="warehouse-email" className="text-slate-200">
-                                Email Auditor
+                        <div className="space-y-1.5">
+                            <Label htmlFor="warehouse-email" className="text-sm font-medium text-slate-700">
+                                Email
                             </Label>
                             <div className="relative">
                                 <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -103,41 +169,51 @@ function WarehouseLoginForm() {
                                     id="warehouse-email"
                                     type="email"
                                     required
+                                    autoComplete="email"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
-                                    placeholder="auditor@chitraparatama.co.id"
-                                    className="h-12 border-slate-700 bg-slate-950/70 pl-10 text-white placeholder:text-slate-500 focus-visible:ring-emerald-500"
+                                    placeholder="nama@chitraparatama.co.id"
+                                    className="h-12 rounded-xl border-slate-300 bg-slate-50 pl-10 text-slate-900 placeholder:text-slate-400 focus-visible:border-emerald-500 focus-visible:ring-emerald-500"
                                 />
                             </div>
                         </div>
 
-                        <div className="space-y-2">
-                            <Label htmlFor="warehouse-password" className="text-slate-200">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="warehouse-password" className="text-sm font-medium text-slate-700">
                                 Password
                             </Label>
                             <div className="relative">
                                 <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                                 <Input
                                     id="warehouse-password"
-                                    type="password"
+                                    type={showPassword ? "text" : "password"}
                                     required
+                                    autoComplete="current-password"
                                     value={password}
                                     onChange={(e) => setPassword(e.target.value)}
-                                    placeholder="••••••••"
-                                    className="h-12 border-slate-700 bg-slate-950/70 pl-10 text-white placeholder:text-slate-500 focus-visible:ring-emerald-500"
+                                    placeholder="Masukkan password Anda"
+                                    className="h-12 rounded-xl border-slate-300 bg-slate-50 pl-10 pr-11 text-slate-900 placeholder:text-slate-400 focus-visible:border-emerald-500 focus-visible:ring-emerald-500"
                                 />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPassword((prev) => !prev)}
+                                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+                                    aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
+                                >
+                                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </button>
                             </div>
                         </div>
 
                         <Button
                             type="submit"
                             disabled={loading}
-                            className="h-12 w-full rounded-xl bg-emerald-500 text-base font-semibold text-slate-950 hover:bg-emerald-400"
+                            className="mt-2 h-12 w-full rounded-xl bg-emerald-600 text-base font-semibold text-white shadow-lg shadow-emerald-600/25 hover:bg-emerald-700"
                         >
                             {loading ? (
                                 <>
                                     <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                                    Memverifikasi Akses...
+                                    Memverifikasi Akun...
                                 </>
                             ) : (
                                 "Masuk ke Portal Audit"
@@ -145,15 +221,14 @@ function WarehouseLoginForm() {
                         </Button>
                     </form>
 
-                    <div className="mt-6 flex items-center justify-center gap-2 border-t border-slate-800 pt-4 text-xs text-slate-400">
-                        <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                        Akses Multi-Tenant Warehouse Terisolasi
+                    <div className="mt-6 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+                        Terhubung dengan User Management ONE-CHITRA
                     </div>
                 </div>
             </div>
 
             <div className="mt-8 text-center text-xs text-slate-500">
-                warehouse.chitraparatama.com &bull; Chitra Paratama Inventory Audit
+                &copy; {new Date().getFullYear()} Chitra Paratama &bull; Warehouse Audit Portal
             </div>
         </div>
     )

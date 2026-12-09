@@ -27,7 +27,7 @@ export default async function WarehousePortalPage() {
     }
 
     const warehouseFilter =
-        ctx.isGlobalAdmin && ctx.activeTenant.warehouseIds.length === 0
+        (ctx.isGlobalAdmin || ctx.activeTenant.id === 0) && ctx.activeTenant.warehouseIds.length === 0
             ? null
             : ctx.activeTenant.warehouseIds
 

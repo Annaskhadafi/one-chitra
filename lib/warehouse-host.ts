@@ -37,6 +37,14 @@ export function resolveWarehouseHostRoute(rawHost: string | null | undefined, pa
     const isWarehouseHost = isWarehousePortalHost(rawHost)
 
     if (!isWarehouseHost) {
+        const hostname = normalizeRequestHost(rawHost)
+        const isLocalDev = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1"
+
+        if (!isLocalDev && pathname.startsWith("/warehouse-portal")) {
+            const subPath = pathname === "/warehouse-portal/login" ? "/login" : "/"
+            return { type: "redirect", target: `https://warehouse.chitraparatama.com${subPath}` }
+        }
+
         if (pathname === "/warehouse-portal/login") {
             return { type: "next" }
         }

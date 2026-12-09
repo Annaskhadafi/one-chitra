@@ -72,7 +72,7 @@ export async function checkWarehouseLoginMembershipAction() {
 export async function getWarehousePortalDataAction(tenantId?: number) {
     const { ctx, activeTenant } = await requirePortalSession(tenantId)
     const warehouseFilter =
-        ctx.isGlobalAdmin && activeTenant.warehouseIds.length === 0
+        (ctx.isGlobalAdmin || activeTenant.id === 0) && activeTenant.warehouseIds.length === 0
             ? null
             : activeTenant.warehouseIds
 
@@ -87,6 +87,7 @@ export async function getWarehousePortalDetailAction(auditStockId: number, tenan
 
     if (
         !ctx.isGlobalAdmin &&
+        activeTenant.id !== 0 &&
         activeTenant.warehouseIds.length > 0 &&
         detail.warehouseId > 0 &&
         !activeTenant.warehouseIds.includes(detail.warehouseId)

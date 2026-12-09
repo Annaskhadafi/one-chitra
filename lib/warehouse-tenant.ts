@@ -158,13 +158,21 @@ export async function getWarehousePortalContext(
     }
 
     if (tenantRoles.length === 0) {
+        const defaultTenant: ActivePortalTenant = {
+            id: 0,
+            name: "Semua Gudang (Akses Standar)",
+            code: "ALL-WH",
+            role: isGlobalAdmin ? "admin" : "auditor",
+            warehouseIds: [],
+        }
+
         return {
             userId: dbUser.id,
             userName: dbUser.name,
             userEmail: dbUser.email,
             isGlobalAdmin,
-            tenants: [],
-            activeTenant: null,
+            tenants: [defaultTenant],
+            activeTenant: defaultTenant,
         }
     }
 
@@ -211,6 +219,14 @@ export async function canUserInputForWarehouseInPortal(
     if (!warehouseId) {
         const hasAdminOrAuditor = ctx.tenants.some((t) => t.role === "admin" || t.role === "auditor")
         return { allowed: hasAdminOrAuditor, role: hasAdminOrAuditor ? "auditor" : null }
+    }
+
+    // Default fallback access (id === 0, warehouseIds === []) allows any ONE-CHITRA user
+    const hasDefaultAccess = ctx.tenants.some(
+        (t) => t.id === 0 && (t.role === "auditor" || t.role === "admin"),
+    )
+    if (hasDefaultAccess) {
+        return { allowed: true, role: "auditor" }
     }
 
     const matched = ctx.tenants.find(
