@@ -64,7 +64,7 @@ export function ScanMobileMovementForm({ auditStockId }: ScanMobileMovementFormP
             <CardHeader className="pb-3">
                 <CardTitle className="text-lg">Input Cepat Barang Masuk / Keluar</CardTitle>
                 <CardDescription>
-                    Catat transaksi audit langsung dari hasil scan barcode.
+                    Catat transaksi barang masuk / keluar langsung dari hasil scan barcode.
                 </CardDescription>
             </CardHeader>
             <CardContent>

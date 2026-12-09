@@ -70,14 +70,7 @@ export const auth = betterAuth({
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL,
     rateLimit: {
-        window: 60,
-        max: 100,
-        customRules: {
-            "/sign-in/email": {
-                window: 60,
-                max: 30,
-            },
-        },
+        enabled: false,
     },
     advanced: {
         ipAddress: {

@@ -130,7 +130,7 @@ export async function submitMobileAuditMovementAction(input: {
         .limit(1)
 
     if (!stock) {
-        return { success: false, error: "Data Stock Card Audit tidak ditemukan" }
+        return { success: false, error: "Data Stock Card tidak ditemukan" }
     }
 
     const access = await canUserInputForWarehouseInPortal(session.user.id, stock.warehouseId)
@@ -172,7 +172,7 @@ export async function portalUpdateAuditOpeningQtyAction(
         .where(eq(stockCardAuditStocks.id, auditStockId))
         .returning({ id: stockCardAuditStocks.id, stockId: stockCardAuditStocks.stockId })
 
-    if (!updated) return { success: false, error: "Data audit tidak ditemukan" }
+    if (!updated) return { success: false, error: "Data stok tidak ditemukan" }
 
     const summary = await recalculateAuditStock(db, auditStockId)
     revalidatePortalPaths(updated.stockId)
@@ -194,7 +194,7 @@ export async function portalAdjustAuditTargetQtyAction(
         .where(eq(stockCardAuditStocks.id, auditStockId))
         .limit(1)
 
-    if (!stock) return { success: false, error: "Data audit tidak ditemukan" }
+    if (!stock) return { success: false, error: "Data stok tidak ditemukan" }
 
     const currentCalc = await recalculateAuditStock(db, auditStockId)
     const currentQty = currentCalc?.currentQty ?? stock.currentQty

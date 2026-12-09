@@ -176,12 +176,12 @@ export default async function StockCardDetailPage({ params }: StockCardDetailPag
                     <Card className="border-slate-200/70 bg-white/80">
                         <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                             <div className="text-sm text-slate-600">
-                                Apakah Anda auditor gudang? Login untuk mencatat Barang Masuk / Keluar langsung dari scan ini.
+                                Petugas gudang? Login untuk mencatat Barang Masuk / Keluar langsung dari scan ini.
                             </div>
                             <Button asChild size="sm" className="w-fit gap-1.5 bg-emerald-600 hover:bg-emerald-700">
                                 <Link href={`${viewer.loginBase}?callbackUrl=/stock-card/${stockId}`}>
                                     <LogIn className="h-4 w-4" />
-                                    Login Auditor
+                                    Login Petugas
                                 </Link>
                             </Button>
                         </CardContent>

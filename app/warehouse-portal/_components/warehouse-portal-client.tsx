@@ -368,7 +368,7 @@ export function WarehousePortalClient({
         const url = URL.createObjectURL(blob)
         const a = document.createElement("a")
         a.href = url
-        a.download = `warehouse-audit-${activeTenant?.code || "portal"}-${new Date().toISOString().slice(0, 10)}.csv`
+        a.download = `warehouse-stock-card-${activeTenant?.code || "portal"}-${new Date().toISOString().slice(0, 10)}.csv`
         a.click()
         URL.revokeObjectURL(url)
     }
@@ -442,7 +442,7 @@ export function WarehousePortalClient({
                         </div>
                         <div>
                             <div className="flex flex-wrap items-center gap-2">
-                                <h1 className="text-base font-bold sm:text-lg">Warehouse Audit Portal</h1>
+                                <h1 className="text-base font-bold sm:text-lg">Warehouse Stock Card</h1>
                                 <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30 uppercase text-[10px]">
                                     {tenantRole}
                                 </Badge>
@@ -665,7 +665,7 @@ export function WarehousePortalClient({
                         <div className="space-y-3 md:hidden">
                             {filteredData.length === 0 ? (
                                 <div className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
-                                    Tidak ada data Stock Card Audit untuk tenant ini.
+                                    Tidak ada data Stock Card untuk tenant ini.
                                 </div>
                             ) : (
                                 filteredData.slice(0, 100).map((item) => (
@@ -788,7 +788,7 @@ export function WarehousePortalClient({
                                         {filteredData.length === 0 ? (
                                             <TableRow>
                                                 <TableCell colSpan={9} className="h-32 text-center text-muted-foreground">
-                                                    Tidak ada data Stock Card Audit untuk tenant ini.
+                                                    Tidak ada data Stock Card untuk tenant ini.
                                                 </TableCell>
                                             </TableRow>
                                         ) : (
@@ -931,7 +931,7 @@ export function WarehousePortalClient({
             <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
                 <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
-                        <DialogTitle>{detail?.materialDescription || "Detail Stock Card Audit"}</DialogTitle>
+                        <DialogTitle>{detail?.materialDescription || "Detail Stock Card"}</DialogTitle>
                         <DialogDescription>
                             {detail
                                 ? `${detail.materialNumber} • Warehouse ${detail.warehouseCode}${detail.warehouseName ? ` - ${detail.warehouseName}` : ""}`

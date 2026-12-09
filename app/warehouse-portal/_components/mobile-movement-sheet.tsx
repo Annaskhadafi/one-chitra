@@ -110,7 +110,7 @@ export function MobileMovementSheet({
                 <DialogHeader>
                     <DialogTitle>Input Barang Masuk / Keluar</DialogTitle>
                     <DialogDescription>
-                        Catat pergerakan stok versi mobile ke log Audit. Qty Saat Ini akan tersinkron otomatis.
+                        Catat pergerakan barang masuk / keluar versi mobile. Qty Saat Ini akan tersinkron otomatis.
                     </DialogDescription>
                 </DialogHeader>
 

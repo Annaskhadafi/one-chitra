@@ -4,7 +4,6 @@ import { Suspense, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { authClient } from "@/lib/auth-client"
 import { isWarehousePortalHost } from "@/lib/warehouse-host"
-import { checkWarehouseLoginMembershipAction } from "@/app/actions/warehouse-portal"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -48,15 +47,7 @@ function WarehouseLoginForm() {
                 return
             }
 
-            const membership = await checkWarehouseLoginMembershipAction()
-            if (!membership.allowed) {
-                await authClient.signOut()
-                setErrorMsg(membership.error || "Akun tidak memiliki akses ke Portal Warehouse")
-                setLoading(false)
-                return
-            }
-
-            toast.success(`Berhasil masuk (${membership.tenantName})`)
+            toast.success("Berhasil masuk ke Portal Gudang")
 
             const callbackUrl = searchParams.get("callbackUrl")
             const isWarehouseHost =
@@ -69,8 +60,7 @@ function WarehouseLoginForm() {
                     ? callbackUrl
                     : defaultTarget
 
-            router.push(safeTarget)
-            router.refresh()
+            window.location.assign(safeTarget)
         } catch (err) {
             setErrorMsg(err instanceof Error ? err.message : "Gagal melakukan login")
         } finally {
@@ -96,8 +86,8 @@ function WarehouseLoginForm() {
 
                     <div className="space-y-3">
                         <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">
-                            Warehouse Audit{" "}
-                            <span className="text-emerald-400">&amp; Stock Card</span>
+                            Warehouse{" "}
+                            <span className="text-emerald-400">Stock Card Portal</span>
                         </h1>
                         <p className="mx-auto max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base lg:mx-0">
                             Portal khusus pemantauan Stock Card, pencatatan barang masuk &amp; keluar versi mobile, serta verifikasi QR barcode gudang secara real-time.
@@ -130,7 +120,7 @@ function WarehouseLoginForm() {
                                 <CheckCircle2 className="h-5 w-5" />
                             </div>
                             <div className="text-left">
-                                <div className="text-sm font-semibold text-white">Audit &amp; Rekonsiliasi</div>
+                                <div className="text-sm font-semibold text-white">Monitoring &amp; Rekonsiliasi</div>
                                 <div className="text-xs text-slate-400">Pantau saldo masuk, keluar, dan stok terkini</div>
                             </div>
                         </div>
@@ -145,10 +135,10 @@ function WarehouseLoginForm() {
                             Portal Login
                         </div>
                         <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-                            Masuk ke Portal Audit
+                            Masuk ke Portal Gudang
                         </h2>
                         <p className="text-sm text-slate-500">
-                            Silakan masuk menggunakan akun auditor Anda.
+                            Silakan masuk menggunakan akun petugas gudang Anda.
                         </p>
                     </div>
 
@@ -216,7 +206,7 @@ function WarehouseLoginForm() {
                                     Memverifikasi Akun...
                                 </>
                             ) : (
-                                "Masuk ke Portal Audit"
+                                "Masuk ke Portal Gudang"
                             )}
                         </Button>
                     </form>
@@ -228,7 +218,7 @@ function WarehouseLoginForm() {
             </div>
 
             <div className="mt-8 text-center text-xs text-slate-500">
-                &copy; {new Date().getFullYear()} Chitra Paratama &bull; Warehouse Audit Portal
+                &copy; {new Date().getFullYear()} Chitra Paratama &bull; Warehouse Stock Card Portal
             </div>
         </div>
     )
