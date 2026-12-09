@@ -80,6 +80,7 @@ type QuotationValidationContext = {
     createdBy: string
     status: string
     currentRevision: number
+    currency?: string | null
     poValidationStatus: string | null
     poValidationSummary: QuotationPoValidationSummary | null
     customer: {
@@ -391,7 +392,7 @@ export default function ValidationSplit(props: {
     const totalAmount = useMemo(() => {
         if (!extracted?.items) return 0
         return extracted.items.reduce((s, it) => s + (it.totalPrice || it.quantity * it.unitPrice), 0)
-    }, [extracted?.items])
+    }, [extracted])
 
     /* Build initialData for SalesOrderForm, incorporating all overrides */
     const initialData = useMemo(() => {
@@ -452,6 +453,7 @@ export default function ValidationSplit(props: {
             notes: null,
             discount: String(0),
             shipping: String(0),
+            currency: quotation?.currency || "IDR",
             items,
         }
     }, [customers, extracted, mapped, preferredSalesPersonId, products, productOverrides, quotation, selectedCustomerId, session, warehouses])
@@ -480,10 +482,11 @@ export default function ValidationSplit(props: {
             const m = mapped?.items?.[i]
             return !productOverrides[i] && (!m?.matchedProductId || m.matchConfidence < 0.5)
         }).length
-    }, [extracted?.items, mapped?.items, productOverrides])
+    }, [extracted, mapped?.items, productOverrides])
     const quotationGrandTotal = useMemo(() => {
-        if (!quotation?.items?.length) return 0
-        return quotation.items.reduce((sum, item) => {
+        const qItems = quotation?.items
+        if (!qItems?.length) return 0
+        return qItems.reduce((sum, item) => {
             return sum + (item.quantity * Number(item.unitPrice || 0) - Number(item.discount || 0) + Number(item.tax || 0))
         }, 0)
     }, [quotation?.items])

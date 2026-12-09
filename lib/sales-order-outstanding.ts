@@ -1,3 +1,5 @@
+import { normalizeSalesOrderCurrency } from "./sales-order-currency"
+
 type SalesOrderItemLike = {
     id: number
     quantity: number
@@ -21,6 +23,8 @@ type SalesOrderLike = {
     id?: number
     invoiceNumber?: string | null
     customerPo?: string | null
+    currency?: string | null
+    quotationCurrency?: string | null
     customer?: {
         name?: string | null
     } | null
@@ -33,6 +37,12 @@ type SalesOrderLike = {
 export type OutstandingTotals = {
     qty: number
     value: number
+}
+
+export type CurrencyOutstandingTotals = {
+    qty: number
+    idrValue: number
+    usdValue: number
 }
 
 export type OutstandingMaterialExportRow = {
@@ -91,6 +101,36 @@ export function calculateOutstandingTotals(
             return totals
         },
         { qty: 0, value: 0 }
+    )
+}
+
+export function calculateOutstandingTotalsByCurrency(
+    orders: SalesOrderLike[],
+    itemPredicate?: (item: SalesOrderItemLike, order: SalesOrderLike) => boolean
+): CurrencyOutstandingTotals {
+    return orders.reduce<CurrencyOutstandingTotals>(
+        (totals, order) => {
+            const outstandingMap = getOutstandingItemMap(order)
+            const orderCurrency = normalizeSalesOrderCurrency(order.currency, order.quotationCurrency)
+
+            for (const item of order.items) {
+                if (itemPredicate && !itemPredicate(item, order)) {
+                    continue
+                }
+
+                const remainingQuantity = outstandingMap.get(item.id)?.remainingQuantity ?? 0
+                const lineValue = calculateOutstandingLineValue(item, remainingQuantity)
+                totals.qty += remainingQuantity
+                if (orderCurrency === "USD") {
+                    totals.usdValue += lineValue
+                } else {
+                    totals.idrValue += lineValue
+                }
+            }
+
+            return totals
+        },
+        { qty: 0, idrValue: 0, usdValue: 0 }
     )
 }
 

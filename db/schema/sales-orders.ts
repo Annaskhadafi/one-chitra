@@ -23,6 +23,7 @@ export const salesOrders = pgTable("sales_orders", {
     notes: text("notes"),
     discount: numeric("discount", { precision: 12, scale: 2 }).default("0").notNull(),
     shipping: numeric("shipping", { precision: 12, scale: 2 }).default("0").notNull(),
+    currency: varchar("currency", { length: 10 }).default("IDR").notNull(),
     sourceType: varchar("source_type", { length: 30 }),
     quotationId: integer("quotation_id"),
     quotationNumber: varchar("quotation_number", { length: 50 }),

@@ -69,8 +69,9 @@ import { Providers } from "@/components/providers"
 import {
     buildOutstandingMaterialExportRows,
     calculateOrderTotal,
-    calculateOutstandingTotals,
+    calculateOutstandingTotalsByCurrency,
 } from "@/lib/sales-order-outstanding"
+import { formatSalesOrderCurrency, normalizeSalesOrderCurrency } from "@/lib/sales-order-currency"
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query"
 import {
     useReactTable,
@@ -134,12 +135,8 @@ const SALES_ORDER_TRANSITIONS = {
     cancelled: ["draft"],
 }
 
-function formatCurrency(value: number) {
-    return new Intl.NumberFormat("id-ID", {
-        style: "currency",
-        currency: "IDR",
-        minimumFractionDigits: 0,
-    }).format(value)
+function formatOrderCurrency(value: number, currency?: string | null, fallback?: string | null) {
+    return formatSalesOrderCurrency(value, currency, { fallback })
 }
 
 function calculateGrandTotal(order: SalesOrderListItem) {
@@ -971,11 +968,22 @@ function SalesOrderTableContent({ data: initialData }: SalesOrderTableProps) {
                     </Button>
                 </div>
             ),
-            cell: ({ row }) => (
-                <span className="font-medium">
-                    {formatCurrency(calculateGrandTotal(row.original))}
-                </span>
-            ),
+            cell: ({ row }) => {
+                const orderCurrency = normalizeSalesOrderCurrency(
+                    row.original.currency,
+                    row.original.quotationCurrency
+                )
+                return (
+                    <div className="flex items-center justify-end gap-1.5 font-medium">
+                        {orderCurrency === "USD" && (
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-semibold">
+                                USD
+                            </Badge>
+                        )}
+                        <span>{formatOrderCurrency(calculateGrandTotal(row.original), orderCurrency)}</span>
+                    </div>
+                )
+            },
         },
         {
             accessorKey: "shippingApprovalStatus",
@@ -1125,7 +1133,7 @@ function SalesOrderTableContent({ data: initialData }: SalesOrderTableProps) {
         const term = globalFilter.trim().toLowerCase()
         const hasItemSearch = filteredData.some((order) => orderHasProductSearchMatch(order, term))
 
-        return calculateOutstandingTotals(
+        return calculateOutstandingTotalsByCurrency(
             filteredData,
             hasItemSearch ? (item) => orderItemMatchesSearch(item, term) : undefined
         )
@@ -1937,8 +1945,13 @@ function SalesOrderTableContent({ data: initialData }: SalesOrderTableProps) {
                 </div>
                 <div className="rounded-lg border bg-card px-4 py-3">
                     <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Nilai Outstanding</div>
-                    <div className="mt-1 font-mono text-2xl font-bold">
-                        {formatCurrency(filteredOutstandingTotals.value)}
+                    <div className="mt-1 font-mono text-2xl font-bold space-y-0.5">
+                        <div>{formatOrderCurrency(filteredOutstandingTotals.idrValue, "IDR")}</div>
+                        {filteredOutstandingTotals.usdValue > 0 && (
+                            <div className="text-lg text-sky-600 dark:text-sky-400">
+                                {formatOrderCurrency(filteredOutstandingTotals.usdValue, "USD")}
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

@@ -95,6 +95,7 @@ export const salesOrderSchema = z.object({
     notes: z.string().optional(),
     discount: z.number().min(0).default(0),
     shipping: z.number().min(0).default(0),
+    currency: z.enum(["IDR", "USD"]).default("IDR"),
     items: z.array(salesOrderItemSchema).min(1, "At least one item is required"),
 })
 

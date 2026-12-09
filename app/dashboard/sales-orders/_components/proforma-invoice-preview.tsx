@@ -2,6 +2,7 @@
 
 import React from "react";
 import type { ProformaInvoiceOrder } from "./types";
+import { formatSalesOrderCurrency, normalizeSalesOrderCurrency } from "@/lib/sales-order-currency";
 
 interface ProformaInvoicePreviewProps {
     order: ProformaInvoiceOrder;
@@ -17,13 +18,6 @@ function getOptionalTextField(value: unknown, key: string): string | null {
     return typeof fieldValue === "string" && fieldValue.trim() ? fieldValue : null;
 }
 
-function formatCurrency(value: number) {
-    return new Intl.NumberFormat("id-ID", {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(value);
-}
-
 function formatDate(date: Date | string | null | undefined): string {
     if (!date) return "-";
     const d = new Date(date);
@@ -35,6 +29,10 @@ function formatDate(date: Date | string | null | undefined): string {
 }
 
 export function ProformaInvoicePreview({ order, currentDate = new Date() }: ProformaInvoicePreviewProps) {
+    const orderCurrency = normalizeSalesOrderCurrency(order.currency, order.quotationCurrency);
+    const formatCurrency = (value: number) =>
+        formatSalesOrderCurrency(value, orderCurrency, { showSymbol: false });
+
     // Calculations
     const subTotal = order.items.reduce((sum, item) => sum + (Number(item.quantity) * Number(item.unitPrice)), 0);
     const totalDiscount = order.items.reduce((sum, item) => sum + Number(item.discount), 0) + Number(order.discount);
@@ -208,7 +206,7 @@ export function ProformaInvoicePreview({ order, currentDate = new Date() }: Prof
                             <td colSpan={4}></td>
                             <td style={{ padding: "5pt", fontWeight: "bold" }}>Total Invoice</td>
                             <td style={{ textAlign: "right", padding: "5pt", fontWeight: "bold" }}>
-                                <span style={{ marginRight: "20pt", fontWeight: "normal" }}>IDR</span>
+                                <span style={{ marginRight: "20pt", fontWeight: "normal" }}>{orderCurrency}</span>
                                 {formatCurrency(grandTotal)}
                             </td>
                          </tr>

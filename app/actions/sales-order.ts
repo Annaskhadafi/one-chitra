@@ -14,6 +14,7 @@ import { recordActivity } from "@/lib/audit"
 import { restoreStockBookingsForDelivery } from "@/lib/stock-bookings"
 import { notifyNewOrderWithEmptyStock } from "@/app/actions/no-stock-notifications"
 import type { EmptyStockItemSummary } from "@/lib/no-stock-notifications"
+import { normalizeSalesOrderCurrency } from "@/lib/sales-order-currency"
 
 let hasSalesPersonColumnCache: boolean | null = null
 const salesOrderColumnCache = new Map<string, boolean>()
@@ -49,18 +50,33 @@ const baseSalesOrderColumns = {
     updatedAt: true,
 } as const
 
-function buildSalesOrderColumns(hasPicColumn: boolean, hasTripDestinationColumn: boolean) {
+function buildSalesOrderColumns(
+    hasPicColumn: boolean,
+    hasTripDestinationColumn: boolean,
+    hasCurrencyColumn = false,
+    hasQuotationCurrencyColumn = false
+) {
     return {
         ...baseSalesOrderColumns,
         ...(hasTripDestinationColumn ? { tripDestination: true } : {}),
         ...(hasPicColumn ? { salesPersonId: true } : {}),
+        ...(hasCurrencyColumn ? { currency: true } : {}),
+        ...(hasQuotationCurrencyColumn ? { quotationCurrency: true } : {}),
     }
 }
 
-function normalizeSalesOrderRecord<T extends object>(order: T, hasPicColumn: boolean, hasTripDestinationColumn: boolean) {
+function normalizeSalesOrderRecord<T extends object>(
+    order: T,
+    hasPicColumn: boolean,
+    hasTripDestinationColumn: boolean,
+    hasCurrencyColumn: boolean,
+    hasQuotationCurrencyColumn: boolean
+) {
     const optionalOrder = order as T & {
         tripDestination?: string | null
         salesPersonId?: string | null
+        currency?: string | null
+        quotationCurrency?: string | null
         salesPerson?: SalesPersonRecord | null
     }
     const tripDestination: string | null = hasTripDestinationColumn
@@ -71,10 +87,20 @@ function normalizeSalesOrderRecord<T extends object>(order: T, hasPicColumn: boo
         ? optionalOrder.salesPersonId ?? null
         : null
 
+    const quotationCurrency: string | null = hasQuotationCurrencyColumn
+        ? optionalOrder.quotationCurrency ?? null
+        : null
+
+    const currency = normalizeSalesOrderCurrency(
+        hasCurrencyColumn ? optionalOrder.currency : null,
+        quotationCurrency
+    )
+
     return {
         ...order,
         tripDestination,
         salesPersonId,
+        currency,
         sourceType: null as string | null,
         quotationId: null as number | null,
         quotationNumber: null as string | null,
@@ -82,7 +108,7 @@ function normalizeSalesOrderRecord<T extends object>(order: T, hasPicColumn: boo
         quotationSubject: null as string | null,
         quotationReferenceNumber: null as string | null,
         quotationValidUntil: null as Date | null,
-        quotationCurrency: null as string | null,
+        quotationCurrency,
         quotationDiscountType: null as string | null,
         quotationTax: null as string | null,
         quotationAdminNote: null as string | null,
@@ -192,12 +218,19 @@ async function getSalesOrderWarehouseStock(warehouseId: number, productId: numbe
 
 export async function getSalesOrders() {
     noStore()
-    const [hasPicColumn, hasTripDestinationColumn] = await Promise.all([
+    const [hasPicColumn, hasTripDestinationColumn, hasCurrencyColumn, hasQuotationCurrencyColumn] = await Promise.all([
         hasSalesPersonColumn(),
         hasSalesOrderColumn("trip_destination"),
+        hasSalesOrderColumn("currency"),
+        hasSalesOrderColumn("quotation_currency"),
     ])
 
-    const orderColumns = buildSalesOrderColumns(hasPicColumn, hasTripDestinationColumn)
+    const orderColumns = buildSalesOrderColumns(
+        hasPicColumn,
+        hasTripDestinationColumn,
+        hasCurrencyColumn,
+        hasQuotationCurrencyColumn
+    )
 
     // Fetch orders with customer and createdByUser first
     const orders = hasPicColumn
@@ -398,7 +431,13 @@ export async function getSalesOrders() {
                         items: outstandingItems,
                     }
 
-        const normalizedOrder = normalizeSalesOrderRecord(effectiveOrder, hasPicColumn, hasTripDestinationColumn)
+        const normalizedOrder = normalizeSalesOrderRecord(
+            effectiveOrder,
+            hasPicColumn,
+            hasTripDestinationColumn,
+            hasCurrencyColumn,
+            hasQuotationCurrencyColumn
+        )
 
         return {
             ...normalizedOrder,
@@ -431,12 +470,19 @@ export async function getSalesOrderCategories() {
 
 export async function getSalesOrder(id: number) {
     noStore()
-    const [hasPicColumn, hasTripDestinationColumn] = await Promise.all([
+    const [hasPicColumn, hasTripDestinationColumn, hasCurrencyColumn, hasQuotationCurrencyColumn] = await Promise.all([
         hasSalesPersonColumn(),
         hasSalesOrderColumn("trip_destination"),
+        hasSalesOrderColumn("currency"),
+        hasSalesOrderColumn("quotation_currency"),
     ])
 
-    const orderColumns = buildSalesOrderColumns(hasPicColumn, hasTripDestinationColumn)
+    const orderColumns = buildSalesOrderColumns(
+        hasPicColumn,
+        hasTripDestinationColumn,
+        hasCurrencyColumn,
+        hasQuotationCurrencyColumn
+    )
 
     // Fetch order with customer first
     const order = hasPicColumn
@@ -474,7 +520,13 @@ export async function getSalesOrder(id: number) {
     })
 
     return {
-        ...normalizeSalesOrderRecord(order, hasPicColumn, hasTripDestinationColumn),
+        ...normalizeSalesOrderRecord(
+            order,
+            hasPicColumn,
+            hasTripDestinationColumn,
+            hasCurrencyColumn,
+            hasQuotationCurrencyColumn
+        ),
         items,
     }
 }
@@ -507,7 +559,10 @@ export async function generateInvoiceNumber() {
 
 export async function createSalesOrder(data: z.infer<typeof salesOrderSchema>) {
     try {
-        const hasPicColumn = await hasSalesPersonColumn()
+        const [hasPicColumn, hasCurrencyColumn] = await Promise.all([
+            hasSalesPersonColumn(),
+            hasSalesOrderColumn("currency"),
+        ])
         const session = await getAuthenticatedSession('sales-orders', 'create')
         const userId = session.user.id
         const normalizedCustomerPo = normalizeCustomerPo(data.customerPo)
@@ -555,6 +610,7 @@ export async function createSalesOrder(data: z.infer<typeof salesOrderSchema>) {
                     notes: data.notes || null,
                     discount: String(data.discount),
                     shipping: String(data.shipping),
+                    ...(hasCurrencyColumn ? { currency: normalizeSalesOrderCurrency(data.currency) } : {}),
                 })
                 .returning()
 
@@ -723,7 +779,10 @@ export async function createSalesOrder(data: z.infer<typeof salesOrderSchema>) {
 
 export async function updateSalesOrder(id: number, data: z.infer<typeof salesOrderSchema>) {
     try {
-        const hasPicColumn = await hasSalesPersonColumn()
+        const [hasPicColumn, hasCurrencyColumn] = await Promise.all([
+            hasSalesPersonColumn(),
+            hasSalesOrderColumn("currency"),
+        ])
         await checkPermission('sales-orders', 'edit')
         const normalizedCustomerPo = normalizeCustomerPo(data.customerPo)
 
@@ -736,6 +795,11 @@ export async function updateSalesOrder(id: number, data: z.infer<typeof salesOrd
             // Get original order to see if items changed
             const originalOrder = await tx.query.salesOrders.findFirst({
                 where: eq(salesOrders.id, id),
+                columns: {
+                    id: true,
+                    warehouseId: true,
+                    status: true,
+                },
                 with: { items: true },
             })
 
@@ -791,6 +855,7 @@ export async function updateSalesOrder(id: number, data: z.infer<typeof salesOrd
                     notes: data.notes || null,
                     discount: data.discount.toString(),
                     shipping: data.shipping.toString(),
+                    ...(hasCurrencyColumn ? { currency: normalizeSalesOrderCurrency(data.currency) } : {}),
                     updatedAt: new Date(),
                 })
                 .where(eq(salesOrders.id, id))

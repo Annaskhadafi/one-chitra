@@ -45,6 +45,13 @@ import { toast } from "sonner"
 import { Search, Package, Plus, Check, Save, Trash2, ArrowLeft, AlertTriangle, XCircle, ChevronsUpDown, ExternalLink, GripVertical, ChevronUp, ChevronDown } from "lucide-react"
 import Link from "next/link"
 import { findCkDefaultMasterPriceSuggestion, getCkMasterPriceLabel, isCkCustomer, type CkMasterPriceReference } from "@/lib/ck-master-price"
+import {
+    formatSalesOrderCurrency,
+    getSalesOrderCurrencyStep,
+    getSalesOrderCurrencySymbol,
+    normalizeSalesOrderCurrency,
+    type SalesOrderCurrency,
+} from "@/lib/sales-order-currency"
 import { cn } from "@/lib/utils"
 import type { Customer, Product, Warehouse, User } from "@/lib/types"
 import { QuickAddProductDialog } from "./quick-add-product-dialog"
@@ -92,6 +99,8 @@ interface SalesOrderFormProps {
         notes: string | null
         discount: string
         shipping: string
+        currency?: string | null
+        quotationCurrency?: string | null
         items: {
             id: number
             productId: number
@@ -102,14 +111,6 @@ interface SalesOrderFormProps {
             product: Product
         }[]
     }
-}
-
-function formatCurrency(value: number) {
-    return new Intl.NumberFormat("id-ID", {
-        style: "currency",
-        currency: "IDR",
-        minimumFractionDigits: 0,
-    }).format(value)
 }
 
 function formatDateForInput(date: Date | string | null | undefined): string {
@@ -176,6 +177,15 @@ export function SalesOrderForm({
     const [notes, setNotes] = useState(initialData?.notes || "")
     const [discount, setDiscount] = useState(Number(initialData?.discount || 0))
     const [shipping, setShipping] = useState(Number(initialData?.shipping || 0))
+    const [currency, setCurrency] = useState<SalesOrderCurrency>(
+        normalizeSalesOrderCurrency(initialData?.currency, initialData?.quotationCurrency)
+    )
+    const currencySymbol = getSalesOrderCurrencySymbol(currency)
+    const currencyInputStep = getSalesOrderCurrencyStep(currency)
+    const formatCurrency = useCallback(
+        (value: number) => formatSalesOrderCurrency(value, currency),
+        [currency]
+    )
 
     // Items
     const [items, setItems] = useState<OrderItem[]>(
@@ -256,7 +266,7 @@ export function SalesOrderForm({
         []
     )
     const getSuggestedCkUnitPrice = useCallback((product: Product) => {
-        if (!isSelectedCkCustomer) {
+        if (!isSelectedCkCustomer || currency === "USD") {
             return null
         }
 
@@ -269,7 +279,7 @@ export function SalesOrderForm({
         })
 
         return suggestion?.unitPrice ?? null
-    }, [ckMasterPrices, isSelectedCkCustomer])
+    }, [ckMasterPrices, currency, isSelectedCkCustomer])
 
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0]
@@ -403,7 +413,7 @@ export function SalesOrderForm({
     }, [defaultWarehouse, initialData, warehouseId])
 
     useEffect(() => {
-        if (!isSelectedCkCustomer || items.length === 0) {
+        if (!isSelectedCkCustomer || currency === "USD" || items.length === 0) {
             return
         }
 
@@ -435,7 +445,7 @@ export function SalesOrderForm({
 
             return hasChanges ? nextItems : previousItems
         })
-    }, [getSuggestedCkUnitPrice, isSelectedCkCustomer, items.length, productById])
+    }, [currency, getSuggestedCkUnitPrice, isSelectedCkCustomer, items.length, productById])
 
     const removeItem = (index: number) => {
         setItems(prev => prev.filter((_, i) => i !== index))
@@ -561,6 +571,7 @@ export function SalesOrderForm({
                 notes: notes || undefined,
                 discount,
                 shipping,
+                currency,
                 items: items.map((item, index) => ({
                     id: item.id,
                     productId: item.productId,
@@ -829,9 +840,15 @@ export function SalesOrderForm({
                                 </PopoverContent>
                             </Popover>
                             {isSelectedCkCustomer ? (
-                                <p className="text-xs text-emerald-700">
-                                    {ckPriceSuggestionLabel}: Unit Price akan otomatis diambil dari Master Price CK.
-                                </p>
+                                currency === "USD" ? (
+                                    <p className="text-xs text-amber-600">
+                                        Mode USD aktif: auto-fill Master Price CK (IDR) dinonaktifkan, silakan isi Unit Price dalam USD.
+                                    </p>
+                                ) : (
+                                    <p className="text-xs text-emerald-700">
+                                        {ckPriceSuggestionLabel}: Unit Price akan otomatis diambil dari Master Price CK.
+                                    </p>
+                                )
                             ) : null}
                         </div>
 
@@ -1165,7 +1182,35 @@ export function SalesOrderForm({
             <Card>
                 <CardContent className="p-4 sm:p-6">
                     <div className="space-y-4">
-                        <Label className="font-semibold">Product</Label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Label className="font-semibold">Product</Label>
+                            <div
+                                role="group"
+                                aria-label="Currency"
+                                className="inline-flex items-center rounded-lg border bg-muted p-1"
+                            >
+                                {(["IDR", "USD"] as const).map((option) => {
+                                    const active = currency === option
+                                    const label = option === "IDR" ? "IDR (Rp)" : "USD ($)"
+                                    return (
+                                        <button
+                                            key={option}
+                                            type="button"
+                                            aria-pressed={active}
+                                            onClick={() => setCurrency(option)}
+                                            className={cn(
+                                                "cursor-pointer rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                                                active
+                                                    ? "bg-background text-foreground shadow-sm"
+                                                    : "text-muted-foreground hover:text-foreground"
+                                            )}
+                                        >
+                                            {label}
+                                        </button>
+                                    )
+                                })}
+                            </div>
+                        </div>
                         <div className="flex flex-col gap-2 sm:flex-row">
                             <div className="min-w-0 flex-1">
                                 <Popover open={productOpen} onOpenChange={setProductOpen}>
@@ -1311,10 +1356,11 @@ export function SalesOrderForm({
                                                     />
                                                 </div>
                                                 <div className="space-y-1.5">
-                                                    <Label className="text-xs font-medium text-muted-foreground">Unit Price</Label>
+                                                    <Label className="text-xs font-medium text-muted-foreground">Unit Price ({currencySymbol})</Label>
                                                     <Input
                                                         type="number"
                                                         min={0}
+                                                        step={currencyInputStep}
                                                         value={item.unitPrice}
                                                         onChange={(e) => updateItem(index, "unitPrice", Number(e.target.value))}
                                                         className="h-10"
@@ -1322,20 +1368,22 @@ export function SalesOrderForm({
                                                 </div>
                                                 <div className="grid grid-cols-2 gap-3">
                                                     <div className="space-y-1.5">
-                                                        <Label className="text-xs font-medium text-muted-foreground">Discount</Label>
+                                                        <Label className="text-xs font-medium text-muted-foreground">Discount ({currencySymbol})</Label>
                                                         <Input
                                                             type="number"
                                                             min={0}
+                                                            step={currencyInputStep}
                                                             value={item.discount}
                                                             onChange={(e) => updateItem(index, "discount", Number(e.target.value))}
                                                             className="h-10"
                                                         />
                                                     </div>
                                                     <div className="space-y-1.5">
-                                                        <Label className="text-xs font-medium text-muted-foreground">Tax</Label>
+                                                        <Label className="text-xs font-medium text-muted-foreground">Tax ({currencySymbol})</Label>
                                                         <Input
                                                             type="number"
                                                             min={0}
+                                                            step={currencyInputStep}
                                                             value={item.tax}
                                                             onChange={(e) => updateItem(index, "tax", Number(e.target.value))}
                                                             className="h-10"
@@ -1463,6 +1511,7 @@ export function SalesOrderForm({
                                                             <Input
                                                                 type="number"
                                                                 min={0}
+                                                                step={currencyInputStep}
                                                                 value={item.unitPrice}
                                                                 onChange={(e) => updateItem(index, "unitPrice", Number(e.target.value))}
                                                                 className="h-8 w-28"
@@ -1472,6 +1521,7 @@ export function SalesOrderForm({
                                                             <Input
                                                                 type="number"
                                                                 min={0}
+                                                                step={currencyInputStep}
                                                                 value={item.discount}
                                                                 onChange={(e) => updateItem(index, "discount", Number(e.target.value))}
                                                                 className="h-8 w-24"
@@ -1481,6 +1531,7 @@ export function SalesOrderForm({
                                                             <Input
                                                                 type="number"
                                                                 min={0}
+                                                                step={currencyInputStep}
                                                                 value={item.tax}
                                                                 onChange={(e) => updateItem(index, "tax", Number(e.target.value))}
                                                                 className="h-8 w-24"
@@ -1566,10 +1617,11 @@ export function SalesOrderForm({
                         <div className="space-y-2">
                             <Label className="font-semibold">Discount</Label>
                             <div className="flex items-center gap-2">
-                                <span className="text-sm font-medium text-muted-foreground bg-muted px-3 py-2 rounded-l-md border border-r-0">Rp</span>
+                                <span className="text-sm font-medium text-muted-foreground bg-muted px-3 py-2 rounded-l-md border border-r-0">{currencySymbol}</span>
                                 <Input
                                     type="number"
                                     min={0}
+                                    step={currencyInputStep}
                                     value={discount}
                                     onChange={(e) => setDiscount(Number(e.target.value))}
                                     className="rounded-l-none"
@@ -1581,10 +1633,11 @@ export function SalesOrderForm({
                         <div className="space-y-2">
                             <Label className="font-semibold">Shipping</Label>
                             <div className="flex items-center gap-2">
-                                <span className="text-sm font-medium text-muted-foreground bg-muted px-3 py-2 rounded-l-md border border-r-0">Rp</span>
+                                <span className="text-sm font-medium text-muted-foreground bg-muted px-3 py-2 rounded-l-md border border-r-0">{currencySymbol}</span>
                                 <Input
                                     type="number"
                                     min={0}
+                                    step={currencyInputStep}
                                     value={shipping}
                                     onChange={(e) => setShipping(Number(e.target.value))}
                                     className="rounded-l-none"

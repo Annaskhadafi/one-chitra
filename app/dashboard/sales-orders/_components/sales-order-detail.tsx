@@ -21,6 +21,7 @@ import { format } from "date-fns"
 import Link from "next/link"
 import { Pencil, MapPin, Mail, FileText, MessageSquare } from "lucide-react"
 import type { SalesOrderWithRelations } from "@/lib/types"
+import { formatSalesOrderCurrency, normalizeSalesOrderCurrency } from "@/lib/sales-order-currency"
 
 
 interface SalesOrderDetailProps {
@@ -37,17 +38,11 @@ const statusVariants: Record<string, "default" | "secondary" | "destructive" | "
     cancelled: "destructive",
 }
 
-function formatCurrency(value: number) {
-    return new Intl.NumberFormat("id-ID", {
-        style: "currency",
-        currency: "IDR",
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(value)
-}
-
 export function SalesOrderDetail({ open, onOpenChange, order, showEditButton = true }: SalesOrderDetailProps) {
     if (!order) return null
+
+    const orderCurrency = normalizeSalesOrderCurrency(order.currency, order.quotationCurrency)
+    const formatCurrency = (value: number) => formatSalesOrderCurrency(value, orderCurrency)
 
     const calculateSubtotal = () => {
         return order.items.reduce((sum, item) => {
@@ -201,7 +196,7 @@ export function SalesOrderDetail({ open, onOpenChange, order, showEditButton = t
                                                     <TableHead className="text-center py-3 text-[9px] font-bold uppercase text-slate-400 tracking-wider">Qty</TableHead>
                                                     <TableHead className="text-right py-3 text-[9px] font-bold uppercase text-slate-400 tracking-wider">Unit Price</TableHead>
                                                     <TableHead className="text-right py-3 text-[9px] font-bold uppercase text-slate-400 tracking-wider">Discount</TableHead>
-                                                    <TableHead className="text-right pr-0 py-3 text-[9px] font-bold uppercase text-slate-900 tracking-wider">Total (IDR)</TableHead>
+                                                    <TableHead className="text-right pr-0 py-3 text-[9px] font-bold uppercase text-slate-900 tracking-wider">Total ({orderCurrency})</TableHead>
                                                 </TableRow>
                                             </TableHeader>
                                             <TableBody>

@@ -3,6 +3,7 @@ import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { Button } from "@/components/ui/button"
 import { useState } from "react"
+import { formatSalesOrderCurrency, normalizeSalesOrderCurrency } from "@/lib/sales-order-currency"
 
 export default function SalesOrderPdfPreview(props: {
     data: {
@@ -10,12 +11,15 @@ export default function SalesOrderPdfPreview(props: {
         customerName?: string | null
         customerPo?: string | null
         salesDate?: Date
+        currency?: string | null
         items: Array<{ name: string; qty: number; unitPrice: number; discount: number; tax: number }>
         taxTotal?: number
         grandTotal?: number
     }
 }) {
     const [url, setUrl] = useState<string | null>(null)
+    const orderCurrency = normalizeSalesOrderCurrency(props.data.currency)
+    const formatCurrency = (value: number) => formatSalesOrderCurrency(value, orderCurrency)
     function generate() {
         const doc = new jsPDF()
         doc.setFontSize(14)
@@ -50,12 +54,4 @@ export default function SalesOrderPdfPreview(props: {
             )}
         </div>
     )
-}
-
-function formatCurrency(value: number) {
-    return new Intl.NumberFormat("id-ID", {
-        style: "currency",
-        currency: "IDR",
-        minimumFractionDigits: 0,
-    }).format(value)
 }
