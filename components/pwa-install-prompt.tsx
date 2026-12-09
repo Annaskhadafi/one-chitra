@@ -3,6 +3,7 @@
 import { Share, PlusSquare, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { isWarehousePortalHost } from "@/lib/warehouse-host"
 
 const DISMISS_KEY = "one-chitra-ios-pwa-install-dismissed"
 
@@ -34,6 +35,14 @@ export function PwaInstallPrompt() {
 
     useEffect(() => {
         if (typeof window === "undefined") {
+            return
+        }
+
+        if (
+            isWarehousePortalHost(window.location.hostname) ||
+            window.location.pathname.startsWith("/warehouse-portal") ||
+            window.location.pathname.startsWith("/stock-card")
+        ) {
             return
         }
 
