@@ -62,7 +62,7 @@ export async function checkWarehouseLoginMembershipAction() {
     if (!ctx || !ctx.activeTenant) {
         return {
             allowed: false,
-            error: "Akun Anda belum memiliki akses Tenant Warehouse. Hubungi Admin ONE-CHITRA.",
+            error: "Akun Anda belum memiliki akses ke Portal Warehouse. Hubungi Admin.",
         }
     }
 

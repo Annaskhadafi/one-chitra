@@ -130,8 +130,8 @@ function WarehouseLoginForm() {
                                 <CheckCircle2 className="h-5 w-5" />
                             </div>
                             <div className="text-left">
-                                <div className="text-sm font-semibold text-white">Akun Terintegrasi ONE-CHITRA</div>
-                                <div className="text-xs text-slate-400">Login langsung dengan akun ONE-CHITRA Anda</div>
+                                <div className="text-sm font-semibold text-white">Audit &amp; Rekonsiliasi</div>
+                                <div className="text-xs text-slate-400">Pantau saldo masuk, keluar, dan stok terkini</div>
                             </div>
                         </div>
                     </div>
@@ -148,7 +148,7 @@ function WarehouseLoginForm() {
                             Masuk ke Portal Audit
                         </h2>
                         <p className="text-sm text-slate-500">
-                            Gunakan email dan password akun ONE-CHITRA Anda.
+                            Silakan masuk menggunakan akun auditor Anda.
                         </p>
                     </div>
 
@@ -222,7 +222,7 @@ function WarehouseLoginForm() {
                     </form>
 
                     <div className="mt-6 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
-                        Terhubung dengan User Management ONE-CHITRA
+                        Chitra Paratama &bull; Warehouse Management
                     </div>
                 </div>
             </div>

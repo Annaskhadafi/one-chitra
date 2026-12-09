@@ -69,6 +69,21 @@ validateBetterAuthSecret();
 export const auth = betterAuth({
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL,
+    rateLimit: {
+        window: 60,
+        max: 100,
+        customRules: {
+            "/sign-in/email": {
+                window: 60,
+                max: 30,
+            },
+        },
+    },
+    advanced: {
+        ipAddress: {
+            ipAddressHeaders: ["x-forwarded-for", "x-real-ip", "cf-connecting-ip"],
+        },
+    },
     database: drizzleAdapter(db, {
         provider: "pg",
         schema: {

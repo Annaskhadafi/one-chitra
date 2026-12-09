@@ -1,3 +1,4 @@
+import type { Metadata } from "next"
 import Link from "next/link"
 import { headers } from "next/headers"
 import { notFound } from "next/navigation"
@@ -16,6 +17,11 @@ import { ArrowDownLeft, ArrowUpRight, Boxes, LogIn } from "lucide-react"
 import { ScanMobileMovementForm } from "./_components/scan-mobile-movement-form"
 
 export const dynamic = "force-dynamic"
+
+export const metadata: Metadata = {
+    title: "Stock Card | Chitra Paratama",
+    description: "Detail Stock Card & History Pergerakan Barang",
+}
 
 type StockCardDetailPageProps = {
     params: Promise<{ stockId: string }> | { stockId: string }
