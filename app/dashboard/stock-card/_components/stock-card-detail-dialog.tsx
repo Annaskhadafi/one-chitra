@@ -8,6 +8,7 @@ import {
     addAuditMovementAction,
     adjustAuditTargetQtyAction,
     deleteAuditMovementAction,
+    generateAuditBarcodeAction,
     getStockCardDetailAction,
     updateAuditMovementAction,
     updateAuditOpeningQtyAction,
@@ -39,7 +40,7 @@ import {
     TableHeader,
     TableRow,
 } from "@/components/ui/table"
-import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Edit2, Loader2, Plus, Scale, Trash2, AlertTriangle } from "lucide-react"
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Edit2, Loader2, Plus, QrCode, Scale, Trash2, AlertTriangle } from "lucide-react"
 import { toast } from "sonner"
 
 type StockCardDetailDialogProps = {
@@ -108,6 +109,24 @@ export function StockCardDetailDialog({
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, target?.id, target?.isAuditId, mode])
+
+    const handleGenerateBarcode = () => {
+        if (!detail?.auditStockId) return
+        startTransition(async () => {
+            try {
+                const res = await generateAuditBarcodeAction(detail.auditStockId!)
+                if (!res.success || !res.stockId) {
+                    toast.error(res.error || "Gagal membuat barcode")
+                    return
+                }
+                toast.success(`Barcode berhasil dibuat (#${res.stockId})`)
+                await loadDetail()
+                onDataChanged()
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Gagal membuat barcode")
+            }
+        })
+    }
 
     const handleSaveOpeningQty = () => {
         if (!detail?.auditStockId) return
@@ -313,6 +332,19 @@ export function StockCardDetailDialog({
                             <Badge variant="outline">
                                 {detail.stockId > 0 ? `Barcode #${detail.stockId}` : "Belum Ada Barcode"}
                             </Badge>
+                        )}
+                        {mode === "audit" && canManageAudit && detail && detail.stockId <= 0 && detail.auditStockId && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 gap-1.5 border-sky-200 text-sky-700 hover:bg-sky-50"
+                                onClick={handleGenerateBarcode}
+                                disabled={isPending}
+                            >
+                                <QrCode className="h-3.5 w-3.5" />
+                                Buat Barcode
+                            </Button>
                         )}
                         {mode === "audit" && detail && (
                             variance === 0 ? (

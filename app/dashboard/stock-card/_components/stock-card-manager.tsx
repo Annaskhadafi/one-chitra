@@ -6,6 +6,8 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import type { StockCardCatalogItem } from "@/lib/stock-card"
 import type { StockCardMode } from "@/lib/stock-card-audit"
 import {
+    generateAuditBarcodeAction,
+    generateMissingAuditBarcodesAction,
     getStockCardDashboardDataAction,
     setStockCardModeAction,
     syncAuditFromSapAction,
@@ -78,6 +80,7 @@ export function StockCardManager({
     const [warehouseType, setWarehouseType] = useState("all")
     const [stockState, setStockState] = useState("all")
     const [varianceFilter, setVarianceFilter] = useState("all")
+    const [barcodeFilter, setBarcodeFilter] = useState("all")
     const [selectedIds, setSelectedIds] = useState<number[]>([])
     const [printLayout, setPrintLayout] = useState(DEFAULT_STOCK_CARD_PRINT_LAYOUT)
 
@@ -182,16 +185,23 @@ export function StockCardManager({
                 (varianceFilter === "variance" && variance !== 0) ||
                 (varianceFilter === "synced" && variance === 0)
 
+            const matchesBarcode =
+                activeMode !== "audit" ||
+                barcodeFilter === "all" ||
+                (barcodeFilter === "with-barcode" && item.stockId > 0) ||
+                (barcodeFilter === "no-barcode" && item.stockId <= 0)
+
             return (
                 matchesSearch &&
                 matchesWarehouse &&
                 matchesCategory &&
                 matchesWarehouseType &&
                 matchesStockState &&
-                matchesVariance
+                matchesVariance &&
+                matchesBarcode
             )
         })
-    }, [activeMode, categoryFilter, items, search, stockState, varianceFilter, warehouseFilter, warehouseType])
+    }, [activeMode, barcodeFilter, categoryFilter, items, search, stockState, varianceFilter, warehouseFilter, warehouseType])
 
     const rowVirtualizer = useVirtualizer({
         count: filteredData.length,
@@ -221,6 +231,48 @@ export function StockCardManager({
         () => items.filter((item) => (item.variance ?? 0) !== 0).length,
         [items],
     )
+    const missingBarcodeCount = useMemo(
+        () => filteredData.filter((item) => item.stockId <= 0 && Boolean(item.auditStockId)).length,
+        [filteredData],
+    )
+
+    const handleGenerateSingleBarcode = (auditStockId: number) => {
+        startTransition(async () => {
+            try {
+                const res = await generateAuditBarcodeAction(auditStockId)
+                if (!res.success || !res.stockId) {
+                    toast.error(res.error || "Gagal membuat barcode")
+                    return
+                }
+                toast.success(`Barcode berhasil dibuat (#${res.stockId})`)
+                await refreshDashboardData()
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Gagal membuat barcode")
+            }
+        })
+    }
+
+    const handleGenerateMissingBarcodes = () => {
+        startTransition(async () => {
+            try {
+                const res = await generateMissingAuditBarcodesAction(
+                    warehouseFilter !== "all" ? warehouseFilter : undefined,
+                )
+                if (!res.success) {
+                    toast.error("Gagal membuat barcode massal")
+                    return
+                }
+                if (res.processedCount === 0) {
+                    toast.warning("Tidak ada barcode yang dibuat (pastikan warehouse terdaftar di master)")
+                } else {
+                    toast.success(`Berhasil membuat ${res.processedCount} barcode baru`)
+                }
+                await refreshDashboardData()
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Gagal membuat barcode massal")
+            }
+        })
+    }
 
     const handleToggleSelection = (stockId: number, checked: boolean) => {
         if (stockId <= 0) return
@@ -512,16 +564,28 @@ export function StockCardManager({
                             </Select>
 
                             {activeMode === "audit" && (
-                                <Select value={varianceFilter} onValueChange={setVarianceFilter}>
-                                    <SelectTrigger className="w-full sm:w-[170px]">
-                                        <SelectValue placeholder="Status Selisih" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="all">Semua Rekonsiliasi</SelectItem>
-                                        <SelectItem value="variance">Ada Selisih</SelectItem>
-                                        <SelectItem value="synced">Sudah Sinkron</SelectItem>
-                                    </SelectContent>
-                                </Select>
+                                <>
+                                    <Select value={varianceFilter} onValueChange={setVarianceFilter}>
+                                        <SelectTrigger className="w-full sm:w-[170px]">
+                                            <SelectValue placeholder="Status Selisih" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="all">Semua Rekonsiliasi</SelectItem>
+                                            <SelectItem value="variance">Ada Selisih</SelectItem>
+                                            <SelectItem value="synced">Sudah Sinkron</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                    <Select value={barcodeFilter} onValueChange={setBarcodeFilter}>
+                                        <SelectTrigger className="w-full sm:w-[180px]">
+                                            <SelectValue placeholder="Status Barcode" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="all">Semua Barcode</SelectItem>
+                                            <SelectItem value="with-barcode">Sudah Ada Barcode</SelectItem>
+                                            <SelectItem value="no-barcode">Belum Ada Barcode</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </>
                             )}
                         </div>
 
@@ -548,6 +612,18 @@ export function StockCardManager({
                             <Button variant="outline" onClick={() => setSelectedIds([])} disabled={!selectedIds.length}>
                                 Reset
                             </Button>
+                            {activeMode === "audit" && canManageAudit && missingBarcodeCount > 0 && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={handleGenerateMissingBarcodes}
+                                    disabled={isPending}
+                                    className="border-sky-200 text-sky-700 hover:bg-sky-50"
+                                >
+                                    <QrCode className="mr-2 h-4 w-4" />
+                                    Buat Barcode ({missingBarcodeCount})
+                                </Button>
+                            )}
                             <Button onClick={handlePrint} disabled={!selectedIds.length}>
                                 <Printer className="mr-2 h-4 w-4" />
                                 Cetak {selectedIds.length ? `(${selectedIds.length})` : ""}
@@ -640,6 +716,11 @@ export function StockCardManager({
                                                                 <Badge variant="outline" className="text-[10px] py-0">
                                                                     {item.category}
                                                                 </Badge>
+                                                                {activeMode === "audit" && item.stockId <= 0 && (
+                                                                    <Badge variant="outline" className="text-[10px] py-0 border-amber-300 bg-amber-50 text-amber-800">
+                                                                        Belum Ada Barcode
+                                                                    </Badge>
+                                                                )}
                                                             </div>
                                                         </TableCell>
                                                         <TableCell>
@@ -689,7 +770,7 @@ export function StockCardManager({
                                                                     <Eye className="h-3.5 w-3.5" />
                                                                     Detail
                                                                 </Button>
-                                                                {item.stockId > 0 && (
+                                                                {item.stockId > 0 ? (
                                                                     <Button asChild size="sm" variant="ghost" className="h-8">
                                                                         <Link
                                                                             href={`/stock-card/${item.stockId}`}
@@ -699,7 +780,18 @@ export function StockCardManager({
                                                                             Scan
                                                                         </Link>
                                                                     </Button>
-                                                                )}
+                                                                ) : activeMode === "audit" && canManageAudit && item.auditStockId ? (
+                                                                    <Button
+                                                                        type="button"
+                                                                        size="sm"
+                                                                        variant="outline"
+                                                                        className="h-8 px-2 text-xs border-sky-200 text-sky-700 hover:bg-sky-50"
+                                                                        onClick={() => handleGenerateSingleBarcode(item.auditStockId!)}
+                                                                        disabled={isPending}
+                                                                    >
+                                                                        Buat Barcode
+                                                                    </Button>
+                                                                ) : null}
                                                             </div>
                                                         </TableCell>
                                                     </TableRow>

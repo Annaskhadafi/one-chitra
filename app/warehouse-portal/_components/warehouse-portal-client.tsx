@@ -14,6 +14,8 @@ import {
     getWarehousePortalDetailAction,
     portalAdjustAuditTargetQtyAction,
     portalDeleteAuditMovementAction,
+    portalGenerateAuditBarcodeAction,
+    portalGenerateMissingBarcodesAction,
     portalImportAuditCsvAction,
     portalSyncAuditFromSapAction,
     portalUpdateAuditOpeningQtyAction,
@@ -92,6 +94,7 @@ export function WarehousePortalClient({
     const [categoryFilter, setCategoryFilter] = useState("all")
     const [stockState, setStockState] = useState("all")
     const [varianceFilter, setVarianceFilter] = useState("all")
+    const [barcodeFilter, setBarcodeFilter] = useState("all")
     const [selectedIds, setSelectedIds] = useState<number[]>([])
     const [printLayout, setPrintLayout] = useState(DEFAULT_STOCK_CARD_PRINT_LAYOUT)
 
@@ -198,9 +201,14 @@ export function WarehousePortalClient({
                 (varianceFilter === "variance" && variance !== 0) ||
                 (varianceFilter === "synced" && variance === 0)
 
-            return matchesSearch && matchesWh && matchesCat && matchesStock && matchesVar
+            const matchesBarcode =
+                barcodeFilter === "all" ||
+                (barcodeFilter === "with-barcode" && item.stockId > 0) ||
+                (barcodeFilter === "no-barcode" && item.stockId <= 0)
+
+            return matchesSearch && matchesWh && matchesCat && matchesStock && matchesVar && matchesBarcode
         })
-    }, [categoryFilter, items, search, stockState, varianceFilter, warehouseFilter])
+    }, [barcodeFilter, categoryFilter, items, search, stockState, varianceFilter, warehouseFilter])
 
     const rowVirtualizer = useVirtualizer({
         count: filteredData.length,
@@ -221,8 +229,61 @@ export function WarehousePortalClient({
         () => filteredData.filter((i) => i.stockId > 0).map((i) => i.stockId),
         [filteredData],
     )
+    const missingBarcodeItems = useMemo(
+        () => filteredData.filter((i) => i.stockId <= 0 && Boolean(i.auditStockId)),
+        [filteredData],
+    )
     const allVisibleSelected =
         printableVisibleIds.length > 0 && printableVisibleIds.every((id) => selectedSet.has(id))
+
+    const handleGenerateSingleBarcode = (auditStockId: number) => {
+        startTransition(async () => {
+            try {
+                const res = await portalGenerateAuditBarcodeAction(auditStockId, activeTenant?.id)
+                if (!res.success || !res.stockId) {
+                    toast.error(res.error || "Gagal membuat barcode")
+                    return
+                }
+                toast.success(`Barcode berhasil dibuat (#${res.stockId})`)
+                if (detailOpen && detail?.auditStockId === auditStockId) {
+                    const updated = await getWarehousePortalDetailAction(auditStockId, activeTenant?.id)
+                    setDetail(updated)
+                }
+                await refreshData()
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Gagal membuat barcode")
+            }
+        })
+    }
+
+    const handleGenerateMissingBarcodes = () => {
+        const auditStockIds = missingBarcodeItems
+            .map((item) => item.auditStockId)
+            .filter((id): id is number => Boolean(id && id > 0))
+        if (auditStockIds.length === 0) return
+
+        startTransition(async () => {
+            try {
+                const res = await portalGenerateMissingBarcodesAction({
+                    warehouseCode: warehouseFilter !== "all" ? warehouseFilter : undefined,
+                    auditStockIds,
+                    tenantId: activeTenant?.id,
+                })
+                if (!res.success) {
+                    toast.error("Gagal membuat barcode massal")
+                    return
+                }
+                if (res.processedCount === 0) {
+                    toast.warning("Tidak ada barcode yang dibuat (pastikan warehouse terdaftar di master)")
+                } else {
+                    toast.success(`Berhasil membuat ${res.processedCount} barcode baru`)
+                }
+                await refreshData()
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Gagal membuat barcode massal")
+            }
+        })
+    }
 
     const openMovementModal = (item: StockCardCatalogItem | null, dir: "IN" | "OUT") => {
         setMovementItem(item)
@@ -516,6 +577,19 @@ export function WarehousePortalClient({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
+                        {canInputMovement && missingBarcodeItems.length > 0 && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={handleGenerateMissingBarcodes}
+                                disabled={isPending}
+                                className="gap-1.5 bg-white border-sky-200 text-sky-700 hover:bg-sky-50"
+                            >
+                                {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />}
+                                Buat Barcode ({missingBarcodeItems.length})
+                            </Button>
+                        )}
                         {canAdminTenant && (
                             <>
                                 <Button
@@ -636,6 +710,16 @@ export function WarehousePortalClient({
                                         <SelectItem value="synced">Sinkron</SelectItem>
                                     </SelectContent>
                                 </Select>
+                                <Select value={barcodeFilter} onValueChange={setBarcodeFilter}>
+                                    <SelectTrigger className="w-full sm:w-[175px]">
+                                        <SelectValue placeholder="Status Barcode" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">Semua Barcode</SelectItem>
+                                        <SelectItem value="with-barcode">Sudah Ada Barcode</SelectItem>
+                                        <SelectItem value="no-barcode">Belum Ada Barcode</SelectItem>
+                                    </SelectContent>
+                                </Select>
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
@@ -681,6 +765,17 @@ export function WarehousePortalClient({
                                                 <div className="text-xs text-muted-foreground mt-0.5">
                                                     {item.materialNumber} &bull; {item.warehouseCode}
                                                     {item.warehouseName ? ` (${item.warehouseName})` : ""}
+                                                </div>
+                                                <div className="mt-1">
+                                                    {item.stockId > 0 ? (
+                                                        <Badge variant="outline" className="text-[10px] py-0 font-mono">
+                                                            Barcode #{item.stockId}
+                                                        </Badge>
+                                                    ) : (
+                                                        <Badge variant="outline" className="text-[10px] py-0 border-amber-300 bg-amber-50 text-amber-800">
+                                                            Belum Ada Barcode
+                                                        </Badge>
+                                                    )}
                                                 </div>
                                             </div>
                                             {(item.variance ?? 0) === 0 ? (
@@ -737,13 +832,25 @@ export function WarehousePortalClient({
                                             >
                                                 <Eye className="h-4 w-4" />
                                             </Button>
-                                            {item.stockId > 0 && (
+                                            {item.stockId > 0 ? (
                                                 <Button asChild size="sm" variant="outline" className="h-10">
                                                     <Link href={`/stock-card/${item.stockId}`} target="_blank">
                                                         <QrCode className="h-4 w-4" />
                                                     </Link>
                                                 </Button>
-                                            )}
+                                            ) : canInputMovement && item.auditStockId ? (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="h-10 gap-1 border-sky-200 text-sky-700 hover:bg-sky-50"
+                                                    onClick={() => handleGenerateSingleBarcode(item.auditStockId!)}
+                                                    disabled={isPending}
+                                                >
+                                                    <QrCode className="h-4 w-4" />
+                                                    Buat Barcode
+                                                </Button>
+                                            ) : null}
                                         </div>
                                     </div>
                                 ))
@@ -823,8 +930,17 @@ export function WarehousePortalClient({
                                                                 <div className="font-medium text-sm">
                                                                     {item.materialDescription || "Tanpa deskripsi"}
                                                                 </div>
-                                                                <div className="text-xs text-muted-foreground font-mono">
-                                                                    {item.materialNumber}
+                                                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground font-mono">
+                                                                    <span>{item.materialNumber}</span>
+                                                                    {item.stockId > 0 ? (
+                                                                        <span className="text-[10px] text-emerald-700">
+                                                                            &bull; QR #{item.stockId}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="font-sans text-[10px] font-medium text-amber-700">
+                                                                            &bull; Belum Ada Barcode
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                             </TableCell>
                                                             <TableCell>
@@ -891,13 +1007,24 @@ export function WarehousePortalClient({
                                                                     >
                                                                         Detail
                                                                     </Button>
-                                                                    {item.stockId > 0 && (
+                                                                    {item.stockId > 0 ? (
                                                                         <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs">
                                                                             <Link href={`/stock-card/${item.stockId}`} target="_blank">
                                                                                 Scan
                                                                             </Link>
                                                                         </Button>
-                                                                    )}
+                                                                    ) : canInputMovement && item.auditStockId ? (
+                                                                        <Button
+                                                                            type="button"
+                                                                            size="sm"
+                                                                            variant="outline"
+                                                                            className="h-7 px-2 text-xs border-sky-200 text-sky-700 hover:bg-sky-50"
+                                                                            onClick={() => handleGenerateSingleBarcode(item.auditStockId!)}
+                                                                            disabled={isPending}
+                                                                        >
+                                                                            Buat Barcode
+                                                                        </Button>
+                                                                    ) : null}
                                                                 </div>
                                                             </TableCell>
                                                         </TableRow>
@@ -931,6 +1058,27 @@ export function WarehousePortalClient({
             <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
                 <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
+                        {detail && (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Badge>Mode Audit</Badge>
+                                <Badge variant="outline">
+                                    {detail.stockId > 0 ? `Barcode #${detail.stockId}` : "Belum Ada Barcode"}
+                                </Badge>
+                                {detail.stockId <= 0 && canInputMovement && detail.auditStockId && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 gap-1.5 border-sky-200 text-sky-700 hover:bg-sky-50"
+                                        onClick={() => handleGenerateSingleBarcode(detail.auditStockId!)}
+                                        disabled={isPending}
+                                    >
+                                        <QrCode className="h-3.5 w-3.5" />
+                                        Buat Barcode
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                         <DialogTitle>{detail?.materialDescription || "Detail Stock Card"}</DialogTitle>
                         <DialogDescription>
                             {detail

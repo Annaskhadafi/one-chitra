@@ -12,6 +12,8 @@ import {
     recalculateAuditStock,
     syncAuditFromSap,
 } from "@/lib/stock-card-audit"
+import { ensureAuditStockBarcodes } from "@/lib/stock-card-audit-barcodes"
+import { normalizeSloc } from "@/lib/sloc"
 import {
     canUserInputForWarehouseInPortal,
     getWarehousePortalContext,
@@ -297,6 +299,77 @@ export async function portalImportAuditCsvAction(rows: AuditCsvImportRow[], tena
         return { success: false, error: "Data CSV kosong", importedCount: 0 }
     }
     const result = await importAuditStocksFromCsv(rows, session.user.id)
+    revalidatePortalPaths()
+    return { success: true, ...result }
+}
+
+export async function portalGenerateAuditBarcodeAction(auditStockId: number, tenantId?: number) {
+    const { ctx, activeTenant } = await requirePortalSession(tenantId, ["auditor", "admin"])
+
+    const [row] = await db
+        .select({
+            id: stockCardAuditStocks.id,
+            stockId: stockCardAuditStocks.stockId,
+            warehouseId: stockCardAuditStocks.warehouseId,
+        })
+        .from(stockCardAuditStocks)
+        .where(eq(stockCardAuditStocks.id, auditStockId))
+        .limit(1)
+
+    if (!row) {
+        return { success: false, error: "Data Stock Card tidak ditemukan" }
+    }
+
+    if (
+        !ctx.isGlobalAdmin &&
+        activeTenant.id !== 0 &&
+        activeTenant.warehouseIds.length > 0 &&
+        row.warehouseId &&
+        !activeTenant.warehouseIds.includes(row.warehouseId)
+    ) {
+        return { success: false, error: "Item berada di luar cakupan warehouse tenant Anda" }
+    }
+
+    if (row.stockId && row.stockId > 0) {
+        return { success: true, stockId: row.stockId, alreadyExisted: true }
+    }
+
+    const result = await ensureAuditStockBarcodes({ auditStockIds: [auditStockId] })
+    const generatedStockId = result.generated[0]?.stockId
+    if (!generatedStockId) {
+        return {
+            success: false,
+            error: "Warehouse pada item ini belum terdaftar di master warehouse sehingga barcode belum bisa dibuat",
+        }
+    }
+
+    revalidatePortalPaths(generatedStockId)
+    return { success: true, stockId: generatedStockId, alreadyExisted: false }
+}
+
+export async function portalGenerateMissingBarcodesAction(input?: {
+    warehouseCode?: string
+    auditStockIds?: number[]
+    tenantId?: number
+}) {
+    const { ctx, activeTenant } = await requirePortalSession(input?.tenantId, ["auditor", "admin"])
+
+    const warehouseIds =
+        !ctx.isGlobalAdmin && activeTenant.id !== 0 && activeTenant.warehouseIds.length > 0
+            ? activeTenant.warehouseIds
+            : undefined
+
+    const warehouseCodes =
+        input?.warehouseCode && input.warehouseCode !== "all"
+            ? [normalizeSloc(input.warehouseCode)]
+            : undefined
+
+    const result = await ensureAuditStockBarcodes({
+        warehouseIds,
+        warehouseCodes,
+        auditStockIds: input?.auditStockIds,
+    })
+
     revalidatePortalPaths()
     return { success: true, ...result }
 }

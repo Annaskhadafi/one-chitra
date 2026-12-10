@@ -2,16 +2,14 @@ import "server-only"
 
 import { db } from "@/db"
 import {
-    products,
     stockCardAuditMovements,
     stockCardAuditSettings,
     stockCardAuditStocks,
-    stockLevels,
     stockMovements,
-    warehouses,
     zmc9StockSap,
 } from "@/db/schema"
 import { getStockCardScanUrl, type StockCardCatalogItem, type StockCardDetail, type StockCardMovementHistoryItem, type StockCardWarehouseStock } from "@/lib/stock-card"
+import { loadAuditStockLookupMaps, resolveOrCreateAuditStockMapping } from "@/lib/stock-card-audit-barcodes"
 import { normalizeSloc } from "@/lib/sloc"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
 
@@ -328,54 +326,10 @@ export async function getAuditStockDetailById(auditStockId: number): Promise<Sto
 }
 
 export async function syncAuditFromSap(userId: string) {
-    const [sapRows, allProducts, allWarehouses, allStockLevels] = await Promise.all([
+    const [sapRows, maps] = await Promise.all([
         db.select().from(zmc9StockSap),
-        db
-            .select({
-                id: products.id,
-                materialNumber: products.materialNumber,
-                oldMaterialNo: products.oldMaterialNo,
-                materialDescription: products.materialDescription,
-                category: products.category,
-                sloc: products.sloc,
-            })
-            .from(products),
-        db
-            .select({
-                id: warehouses.id,
-                sloc: warehouses.sloc,
-                description: warehouses.description,
-                type: warehouses.type,
-            })
-            .from(warehouses),
-        db
-            .select({
-                id: stockLevels.id,
-                productId: stockLevels.productId,
-                warehouseId: stockLevels.warehouseId,
-            })
-            .from(stockLevels),
+        loadAuditStockLookupMaps(),
     ])
-
-    const warehouseBySloc = new Map<string, (typeof allWarehouses)[number]>()
-    for (const wh of allWarehouses) {
-        warehouseBySloc.set(normalizeSloc(wh.sloc), wh)
-    }
-
-    const productByMatSloc = new Map<string, (typeof allProducts)[number]>()
-    const productByMat = new Map<string, (typeof allProducts)[number]>()
-    for (const prod of allProducts) {
-        const key = `${prod.materialNumber.trim().toUpperCase()}::${normalizeSloc(prod.sloc || "")}`
-        productByMatSloc.set(key, prod)
-        if (!productByMat.has(prod.materialNumber.trim().toUpperCase())) {
-            productByMat.set(prod.materialNumber.trim().toUpperCase(), prod)
-        }
-    }
-
-    const stockLevelByProdWh = new Map<string, number>()
-    for (const sl of allStockLevels) {
-        stockLevelByProdWh.set(`${sl.productId}::${sl.warehouseId}`, sl.id)
-    }
 
     // Aggregate SAP rows per material + sloc in case there are duplicates
     const aggregatedSap = new Map<
@@ -417,12 +371,16 @@ export async function syncAuditFromSap(userId: string) {
     let newlySeededMovements = 0
 
     for (const item of aggregatedSap.values()) {
-        const wh = warehouseBySloc.get(item.warehouseCode)
-        const prod =
-            productByMatSloc.get(`${item.materialNumber.toUpperCase()}::${item.warehouseCode}`) ||
-            productByMat.get(item.materialNumber.toUpperCase())
-        const matchedStockId =
-            prod && wh ? stockLevelByProdWh.get(`${prod.id}::${wh.id}`) ?? null : null
+        const resolved = await resolveOrCreateAuditStockMapping(maps, {
+            materialNumber: item.materialNumber,
+            warehouseCode: item.warehouseCode,
+            oldMaterialNo: item.oldMaterialNo,
+            materialDescription: item.materialDescription,
+            warehouseName: item.warehouseName,
+        })
+        const wh = resolved.wh
+        const prod = resolved.prod
+        const matchedStockId = resolved.stockId
 
         const existingAudit = await db.query.stockCardAuditStocks.findFirst({
             where: and(
@@ -510,52 +468,7 @@ export async function syncAuditFromSap(userId: string) {
 }
 
 export async function importAuditStocksFromCsv(rows: AuditCsvImportRow[], userId: string) {
-    const [allProducts, allWarehouses, allStockLevels] = await Promise.all([
-        db
-            .select({
-                id: products.id,
-                materialNumber: products.materialNumber,
-                oldMaterialNo: products.oldMaterialNo,
-                materialDescription: products.materialDescription,
-                category: products.category,
-                sloc: products.sloc,
-            })
-            .from(products),
-        db
-            .select({
-                id: warehouses.id,
-                sloc: warehouses.sloc,
-                description: warehouses.description,
-                type: warehouses.type,
-            })
-            .from(warehouses),
-        db
-            .select({
-                id: stockLevels.id,
-                productId: stockLevels.productId,
-                warehouseId: stockLevels.warehouseId,
-            })
-            .from(stockLevels),
-    ])
-
-    const warehouseBySloc = new Map<string, (typeof allWarehouses)[number]>()
-    for (const wh of allWarehouses) {
-        warehouseBySloc.set(normalizeSloc(wh.sloc), wh)
-    }
-
-    const productByMatSloc = new Map<string, (typeof allProducts)[number]>()
-    const productByMat = new Map<string, (typeof allProducts)[number]>()
-    for (const prod of allProducts) {
-        productByMatSloc.set(`${prod.materialNumber.trim().toUpperCase()}::${normalizeSloc(prod.sloc || "")}`, prod)
-        if (!productByMat.has(prod.materialNumber.trim().toUpperCase())) {
-            productByMat.set(prod.materialNumber.trim().toUpperCase(), prod)
-        }
-    }
-
-    const stockLevelByProdWh = new Map<string, number>()
-    for (const sl of allStockLevels) {
-        stockLevelByProdWh.set(`${sl.productId}::${sl.warehouseId}`, sl.id)
-    }
+    const maps = await loadAuditStockLookupMaps()
 
     let importedCount = 0
 
@@ -564,11 +477,17 @@ export async function importAuditStocksFromCsv(rows: AuditCsvImportRow[], userId
         const warehouseCode = normalizeSloc(raw.warehouseCode)
         if (!materialNumber || !warehouseCode) continue
 
-        const wh = warehouseBySloc.get(warehouseCode)
-        const prod =
-            productByMatSloc.get(`${materialNumber.toUpperCase()}::${warehouseCode}`) ||
-            productByMat.get(materialNumber.toUpperCase())
-        const matchedStockId = prod && wh ? stockLevelByProdWh.get(`${prod.id}::${wh.id}`) ?? null : null
+        const resolved = await resolveOrCreateAuditStockMapping(maps, {
+            materialNumber,
+            warehouseCode,
+            category: raw.category,
+            oldMaterialNo: raw.oldMaterialNo,
+            materialDescription: raw.materialDescription,
+            warehouseName: raw.warehouseName,
+        })
+        const wh = resolved.wh
+        const prod = resolved.prod
+        const matchedStockId = resolved.stockId
 
         const existing = await db.query.stockCardAuditStocks.findFirst({
             where: and(

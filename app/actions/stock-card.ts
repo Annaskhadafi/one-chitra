@@ -21,6 +21,8 @@ import {
     type StockCardMode,
     syncAuditFromSap,
 } from "@/lib/stock-card-audit"
+import { ensureAuditStockBarcodes } from "@/lib/stock-card-audit-barcodes"
+import { normalizeSloc } from "@/lib/sloc"
 import { eq } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 
@@ -314,4 +316,50 @@ export async function deleteAuditMovementAction(movementId: number) {
 
     revalidateStockCardPaths(stock?.stockId)
     return { success: true, ...summary }
+}
+
+export async function generateAuditBarcodeAction(auditStockId: number) {
+    await requireAuditManager()
+
+    const [row] = await db
+        .select({
+            id: stockCardAuditStocks.id,
+            stockId: stockCardAuditStocks.stockId,
+        })
+        .from(stockCardAuditStocks)
+        .where(eq(stockCardAuditStocks.id, auditStockId))
+        .limit(1)
+
+    if (!row) {
+        return { success: false, error: "Data audit tidak ditemukan" }
+    }
+
+    if (row.stockId && row.stockId > 0) {
+        return { success: true, stockId: row.stockId, alreadyExisted: true }
+    }
+
+    const result = await ensureAuditStockBarcodes({ auditStockIds: [auditStockId] })
+    const generatedStockId = result.generated[0]?.stockId
+    if (!generatedStockId) {
+        return {
+            success: false,
+            error: "Warehouse belum terdaftar di master warehouse sehingga barcode belum bisa dibuat",
+        }
+    }
+
+    revalidateStockCardPaths(generatedStockId)
+    revalidatePath("/stock-card/[stockId]", "page")
+    return { success: true, stockId: generatedStockId, alreadyExisted: false }
+}
+
+export async function generateMissingAuditBarcodesAction(warehouseCode?: string) {
+    await requireAuditManager()
+
+    const warehouseCodes =
+        warehouseCode && warehouseCode !== "all" ? [normalizeSloc(warehouseCode)] : undefined
+
+    const result = await ensureAuditStockBarcodes({ warehouseCodes })
+    revalidateStockCardPaths()
+    revalidatePath("/stock-card/[stockId]", "page")
+    return { success: true, ...result }
 }
