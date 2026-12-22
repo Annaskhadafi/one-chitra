@@ -1,5 +1,5 @@
 import { Suspense } from "react"
-import { getRmiRecords, getQuarterlyExchangeRates, getExchangeRateDependencies, seedRmiDashboardDefaults, getSapTireProducts, getRmiWeights } from "@/app/actions/rmi-dashboard"
+import { getRmiRecords, getQuarterlyExchangeRates, getExchangeRateDependencies, seedRmiDashboardDefaults, syncLatestRmiAndRates, getSapTireProducts, getRmiWeights } from "@/app/actions/rmi-dashboard"
 import { RmiDashboardClient } from "./_components/rmi-dashboard-client"
 import { Loader2 } from "lucide-react"
 
@@ -13,6 +13,9 @@ export const revalidate = 0
 export default async function RmiDashboardPage() {
     // Jalankan seeding data default jika tabel kosong
     await seedRmiDashboardDefaults()
+
+    // Sinkronisasi otomatis kuartal terbaru dari API ICS & Kurs historis (mis. Q4 2026 Okt-Des)
+    await syncLatestRmiAndRates({ skipAuth: true })
 
     // Ambil data awal dari database
     const [rmiRes, rateRes, fxDep, tireRes, weightsRes] = await Promise.all([

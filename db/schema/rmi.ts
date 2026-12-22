@@ -1,4 +1,4 @@
-import { pgTable, serial, varchar, numeric, timestamp, integer, text, boolean } from "drizzle-orm/pg-core"
+import { pgTable, serial, varchar, numeric, timestamp, integer, text, boolean, uniqueIndex } from "drizzle-orm/pg-core"
 import { relations } from "drizzle-orm"
 import { user } from "./auth"
 
@@ -38,7 +38,9 @@ export const rmiRecords = pgTable("rmi_records", {
     createdBy: text("created_by").references(() => user.id),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
-})
+}, (table) => [
+    uniqueIndex("rmi_records_year_quarter_unique").on(table.year, table.quarter),
+])
 
 export const quarterlyExchangeRates = pgTable("quarterly_exchange_rates", {
     id: serial("id").primaryKey(),
@@ -52,7 +54,9 @@ export const quarterlyExchangeRates = pgTable("quarterly_exchange_rates", {
     createdBy: text("created_by").references(() => user.id),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
-})
+}, (table) => [
+    uniqueIndex("quarterly_exchange_rates_year_quarter_unique").on(table.year, table.quarter),
+])
 
 export const rmiRecordsRelations = relations(rmiRecords, ({ one }) => ({
     creator: one(user, {

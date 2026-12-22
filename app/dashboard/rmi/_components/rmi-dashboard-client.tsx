@@ -92,6 +92,7 @@ import {
     updateQuarterlyRate, 
     deleteQuarterlyRate,
     syncRmiFromExternalApis,
+    syncLatestRmiAndRates,
     getExternalPricesForMonthlyCollapse,
     getRmiWeights,
     updateRmiWeights,
@@ -710,6 +711,37 @@ export function RmiDashboardClient({
         : [0, 0]
 
     const [isSyncing, setIsSyncing] = useState(false)
+    const [isAutoSyncing, setIsAutoSyncing] = useState(false)
+
+    const handleAutoSyncLatest = async () => {
+        setIsAutoSyncing(true)
+        try {
+            const res = await syncLatestRmiAndRates({ force: true })
+            if (res.success) {
+                if (res.rmiRecords) {
+                    setRmiRecords(res.rmiRecords.map((r: any) => ({ ...r, createdAt: new Date(r.createdAt), updatedAt: new Date(r.updatedAt) })))
+                }
+                if (res.quarterlyRates) {
+                    setQuarterlyRates(res.quarterlyRates.map((r: any) => ({ ...r, createdAt: new Date(r.createdAt), updatedAt: new Date(r.updatedAt) })))
+                }
+                const monthlyRes = await getExternalPricesForMonthlyCollapse()
+                if (monthlyRes.success && monthlyRes.data) {
+                    setRmiMonthlyDetails(monthlyRes.data)
+                }
+                const syncedLabel = res.syncedQuarters && res.syncedQuarters.length > 0
+                    ? res.syncedQuarters.join(", ")
+                    : "data terbaru"
+                toast.success(`Sinkronisasi RMI & Kurs selesai (${syncedLabel})`)
+            } else {
+                toast.error(res.error || "Gagal sinkronisasi data terbaru")
+            }
+        } catch (error) {
+            console.error(error)
+            toast.error("Terjadi kesalahan saat sinkronisasi data terbaru")
+        } finally {
+            setIsAutoSyncing(false)
+        }
+    }
 
     const handleSyncRmiFromApi = async () => {
         setIsSyncing(true)
@@ -1483,6 +1515,12 @@ export function RmiDashboardClient({
                             <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                                 <span className="text-sm font-semibold text-slate-700">Tabel Data RMI ({rmiRecords.length} Record)</span>
                                 <div className="flex gap-2 w-full sm:w-auto">
+                                    {(canCreate || canEdit) && (
+                                        <Button variant="outline" size="sm" onClick={handleAutoSyncLatest} disabled={isAutoSyncing} className="gap-1.5">
+                                            <RefreshCw className={`h-4 w-4 ${isAutoSyncing ? "animate-spin" : ""}`} />
+                                            {isAutoSyncing ? "Syncing..." : "Sync Terbaru"}
+                                        </Button>
+                                    )}
                                     <Button variant="outline" size="sm" onClick={exportRmiToCsv} className="gap-1.5">
                                         <Download className="h-4 w-4" /> Export CSV
                                     </Button>
@@ -1821,6 +1859,12 @@ export function RmiDashboardClient({
                             <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                                 <span className="text-sm font-semibold text-slate-700">Tabel Data Kurs Quarterly ({quarterlyRates.length} Record)</span>
                                 <div className="flex gap-2 w-full sm:w-auto">
+                                    {(canCreate || canEdit) && (
+                                        <Button variant="outline" size="sm" onClick={handleAutoSyncLatest} disabled={isAutoSyncing} className="gap-1.5">
+                                            <RefreshCw className={`h-4 w-4 ${isAutoSyncing ? "animate-spin" : ""}`} />
+                                            {isAutoSyncing ? "Syncing..." : "Sync Terbaru"}
+                                        </Button>
+                                    )}
                                     <Button variant="outline" size="sm" onClick={exportRatesToCsv} className="gap-1.5">
                                         <Download className="h-4 w-4" /> Export CSV
                                     </Button>

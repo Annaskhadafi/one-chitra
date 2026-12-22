@@ -111,6 +111,26 @@ async function ensureRmiTables() {
             "updated_at" timestamp DEFAULT now() NOT NULL
         )
     `)
+
+    // Deduplikasi & pastikan constraint unik (year, quarter) agar tidak terjadi record ganda akibat race condition
+    await db.execute(sql`
+        DELETE FROM "rmi_records" a
+        USING "rmi_records" b
+        WHERE a.id > b.id AND a.year = b.year AND a.quarter = b.quarter;
+    `)
+    await db.execute(sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS "rmi_records_year_quarter_unique"
+        ON "rmi_records" ("year", "quarter");
+    `)
+    await db.execute(sql`
+        DELETE FROM "quarterly_exchange_rates" a
+        USING "quarterly_exchange_rates" b
+        WHERE a.id > b.id AND a.year = b.year AND a.quarter = b.quarter;
+    `)
+    await db.execute(sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS "quarterly_exchange_rates_year_quarter_unique"
+        ON "quarterly_exchange_rates" ("year", "quarter");
+    `)
 }
 
 // Konstanta Harga Dasar (Base Period Q4 2025) untuk perhitungan indeks (fallback)
@@ -847,6 +867,10 @@ export async function syncRmiFromExternalApis(year: number, quarter: number) {
         // Drewry World Container Index -> USD/40ft
         const freightVal = getAveragePrice(qFreights, "Drewry World Container Index")
 
+        // Fetch active weights
+        const weightsResult = await getRmiWeights()
+        const weightsConfig = weightsResult.success && weightsResult.data ? weightsResult.data as RmiWeightsConfig : undefined
+
         // Ambil FX Rate untuk kuartal berjalan dari database
         const rateRecord = await db
             .select()
@@ -854,17 +878,13 @@ export async function syncRmiFromExternalApis(year: number, quarter: number) {
             .where(and(eq(quarterlyExchangeRates.year, year), eq(quarterlyExchangeRates.quarter, quarter)))
             .limit(1)
 
-        // Kurs base Q4 2025 default 16500
-        const baseRate = 16500
-        const currentRate = rateRecord.length > 0 ? parseFloat(rateRecord[0].averageRate) : 16500
+        // Kurs base dari active weights (fallback Q4 2025 = 16500)
+        const baseRate = weightsConfig?.basePeriodExchangeRate ? Number(weightsConfig.basePeriodExchangeRate) : 16500
+        const currentRate = rateRecord.length > 0 ? parseFloat(rateRecord[0].averageRate) : baseRate
         // FX Index = (Kurs saat ini / Kurs Base) * 100
-        const fxIndexVal = (currentRate / baseRate) * 100
+        const fxIndexVal = baseRate > 0 ? (currentRate / baseRate) * 100 : 100
 
         // Hitung RMI value
-        // Fetch active weights
-        const weightsResult = await getRmiWeights()
-        const weightsConfig = weightsResult.success && weightsResult.data ? weightsResult.data as RmiWeightsConfig : undefined
-
         const rmiValue = calculateRmiValue(
             naturalRubberVal,
             syntheticRubberVal,
@@ -1007,6 +1027,335 @@ export async function getExternalPricesForMonthlyCollapse() {
         console.error("Error generating monthly collapse data:", error)
         return { success: false, error: "Gagal memuat detail bulanan" }
     }
+}
+
+// Helper: Ambil rata-rata kurs USD/IDR per bulan (Bulan 1, 2, 3) untuk satu kuartal dari Frankfurter API
+async function fetchHistoricalMonthlyFxRates(
+    year: number,
+    quarter: number,
+    fallbackRate: number,
+    forceFresh: boolean = false
+): Promise<{
+    averageRate: number
+    rateMonth1: number
+    rateMonth2: number
+    rateMonth3: number
+    source: string
+}> {
+    const startMonth = (quarter - 1) * 3 + 1
+    const endMonth = quarter * 3
+    const lastDayOfEndMonth = new Date(year, endMonth, 0).getDate()
+
+    const startDateStr = `${year}-${startMonth.toString().padStart(2, "0")}-01`
+    const rawEndDateStr = `${year}-${endMonth.toString().padStart(2, "0")}-${lastDayOfEndMonth.toString().padStart(2, "0")}`
+    const todayStr = new Date().toISOString().slice(0, 10)
+    const effectiveEndStr = rawEndDateStr > todayStr ? todayStr : rawEndDateStr
+
+    if (startDateStr <= todayStr) {
+        try {
+            const res = await fetch(
+                `https://api.frankfurter.app/${startDateStr}..${effectiveEndStr}?from=USD&to=IDR`,
+                {
+                    signal: AbortSignal.timeout(8000),
+                    ...(forceFresh ? { cache: "no-store" as const } : { next: { revalidate: 3600 } }),
+                }
+            )
+            if (res.ok) {
+                const json = await res.json()
+                const ratesMap: Record<string, { IDR?: number }> = json?.rates || {}
+                const monthBuckets: [number[], number[], number[]] = [[], [], []]
+
+                for (const [dateStr, val] of Object.entries(ratesMap)) {
+                    const idr = Number(val?.IDR || 0)
+                    if (idr <= 0) continue
+                    const monthNum = parseInt(dateStr.slice(5, 7), 10)
+                    const offset = monthNum - startMonth
+                    if (offset >= 0 && offset <= 2) {
+                        monthBuckets[offset].push(idr)
+                    }
+                }
+
+                const avgOf = (arr: number[]) =>
+                    arr.length > 0 ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 100) / 100 : 0
+
+                const m1 = avgOf(monthBuckets[0])
+                const m2 = avgOf(monthBuckets[1])
+                const m3 = avgOf(monthBuckets[2])
+                const nonZero = [m1, m2, m3].filter(v => v > 0)
+
+                if (nonZero.length > 0) {
+                    const avg = Math.round((nonZero.reduce((a, b) => a + b, 0) / nonZero.length) * 100) / 100
+                    return {
+                        averageRate: avg,
+                        rateMonth1: m1,
+                        rateMonth2: m2,
+                        rateMonth3: m3,
+                        source: "Frankfurter API (Auto)"
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn(`Frankfurter FX fetch failed for ${year} Q${quarter}, using fallback:`, err)
+        }
+    }
+
+    const roundedFallback = Math.round(fallbackRate * 100) / 100
+    return {
+        averageRate: roundedFallback,
+        rateMonth1: roundedFallback,
+        rateMonth2: 0,
+        rateMonth3: 0,
+        source: "Realtime Rate Fallback (Auto)"
+    }
+}
+
+// Mutex in-flight agar pemanggilan SSR/API konkuren tidak saling balapan dan menduplikasi baris
+let activeRmiSyncPromise: Promise<{
+    success: boolean
+    syncedQuarters?: string[]
+    rmiRecords?: any[]
+    quarterlyRates?: any[]
+    error?: string
+}> | null = null
+
+// Auto-sync kuartal yang memiliki data di API ICS & Kurs historis ke database (rmi_records & quarterly_exchange_rates)
+export async function syncLatestRmiAndRates(options?: { force?: boolean; skipAuth?: boolean }) {
+    if (!options?.skipAuth) {
+        await getAuthenticatedSession("rmi-dashboard", "create")
+    }
+    if (activeRmiSyncPromise) {
+        return activeRmiSyncPromise
+    }
+
+    const runSync = async () => {
+        try {
+            await ensureRmiTables()
+
+        const fetchInit = options?.force
+            ? { signal: AbortSignal.timeout(10000), cache: "no-store" as const }
+            : { signal: AbortSignal.timeout(10000), next: { revalidate: 1800 } }
+
+        const [materialRes, freightRes] = await Promise.all([
+            fetch("https://ics.chitraparatama.com/product/api/apiconnect.php?function=get_material_price", fetchInit),
+            fetch("https://ics.chitraparatama.com/product/api/apiconnect.php?function=get_freight_price", fetchInit),
+        ])
+
+        if (!materialRes.ok || !freightRes.ok) {
+            return { success: false, error: "Gagal menghubungi API ICS eksternal" }
+        }
+
+        const [materialJson, freightJson] = await Promise.all([
+            materialRes.json(),
+            freightRes.json(),
+        ])
+
+        if (materialJson.status !== "OK" || !Array.isArray(materialJson.result)) {
+            return { success: false, error: "Format data Material Price dari API tidak valid" }
+        }
+        if (freightJson.status !== "OK" || !Array.isArray(freightJson.result)) {
+            return { success: false, error: "Format data Freight Price dari API tidak valid" }
+        }
+
+        const allMaterials: any[] = materialJson.result
+        const allFreights: any[] = freightJson.result
+
+        const now = new Date()
+        const currentYear = now.getFullYear()
+        const currentQuarter = Math.floor(now.getMonth() / 3) + 1
+
+        // Kumpulkan semua kuartal >= 2025 Q4 sampai kuartal berjalan (atau kuartal terbaru yang ada di API)
+        const quarterPairs: { year: number; quarter: number }[] = []
+        for (let y = 2025; y <= currentYear; y++) {
+            const minQ = y === 2025 ? 4 : 1
+            const maxQ = y === currentYear ? currentQuarter : 4
+            for (let q = minQ; q <= maxQ; q++) {
+                quarterPairs.push({ year: y, quarter: q })
+            }
+        }
+
+        const weightsResult = await getRmiWeights()
+        const weightsConfig = weightsResult.success && weightsResult.data
+            ? {
+                naturalRubberWeight: Number(weightsResult.data.naturalRubberWeight),
+                syntheticRubberWeight: Number(weightsResult.data.syntheticRubberWeight),
+                carbonBlackWeight: Number(weightsResult.data.carbonBlackWeight),
+                steelCordWeight: Number(weightsResult.data.steelCordWeight),
+                freightWeight: Number(weightsResult.data.freightWeight),
+                fxWeight: Number(weightsResult.data.fxWeight),
+                basePeriodNaturalRubber: Number(weightsResult.data.basePeriodNaturalRubber),
+                basePeriodSyntheticRubber: Number(weightsResult.data.basePeriodSyntheticRubber),
+                basePeriodCarbonBlack: Number(weightsResult.data.basePeriodCarbonBlack),
+                basePeriodSteelCord: Number(weightsResult.data.basePeriodSteelCord),
+                basePeriodFreight: Number(weightsResult.data.basePeriodFreight),
+                basePeriodExchangeRate: Number(weightsResult.data.basePeriodExchangeRate),
+            }
+            : undefined
+
+        const baseRate = weightsConfig?.basePeriodExchangeRate ?? 16500
+        let fallbackRealtimeRate = baseRate
+        let realtimeRateFetched = false
+
+        const getAvgPrice = (list: any[], name: string) => {
+            const filtered = list.filter(item => item.material_name === name)
+            if (filtered.length === 0) return 0
+            const sum = filtered.reduce((acc, curr) => acc + parseFloat(curr.material_price || 0), 0)
+            return sum / filtered.length
+        }
+
+        const syncedQuarters: string[] = []
+
+        for (const { year, quarter } of quarterPairs) {
+            const startMonth = (quarter - 1) * 3 + 1
+            const endMonth = quarter * 3
+            const lastDay = new Date(year, endMonth, 0).getDate()
+            const startDateStr = `${year}-${startMonth.toString().padStart(2, "0")}-01`
+            const endDateStr = `${year}-${endMonth.toString().padStart(2, "0")}-${lastDay.toString().padStart(2, "0")}`
+
+            const qMaterials = allMaterials.filter(item => {
+                const d = item.price_date
+                return d && d >= startDateStr && d <= endDateStr
+            })
+            const qFreights = allFreights.filter(item => {
+                const d = item.price_date
+                return d && d >= startDateStr && d <= endDateStr
+            })
+
+            // Skip kuartal yang belum punya data material sama sekali di API
+            const nrRaw = getAvgPrice(qMaterials, "Rubber")
+            const srVal = getAvgPrice(qMaterials, "Synthetic Rubber")
+            const cbVal = getAvgPrice(qMaterials, "Carbon Black (Europe)")
+            const scRaw = getAvgPrice(qMaterials, "HRC Steel")
+            if (nrRaw <= 0 && srVal <= 0 && cbVal <= 0 && scRaw <= 0) {
+                continue
+            }
+
+            const nrVal = nrRaw / 100
+            const scVal = scRaw / 1000
+            const frVal = getAvgPrice(qFreights, "Drewry World Container Index")
+
+            const isCurrentQuarter = year === currentYear && quarter === currentQuarter
+
+            // 1. Sinkronisasi Kurs Quarterly jika belum ada atau merupakan kuartal berjalan
+            const existingRates = await db
+                .select()
+                .from(quarterlyExchangeRates)
+                .where(and(eq(quarterlyExchangeRates.year, year), eq(quarterlyExchangeRates.quarter, quarter)))
+                .limit(1)
+
+            const existingRate = existingRates[0]
+            const isAutoRate = existingRate?.remarks?.includes("(Auto)")
+            const shouldSyncRate = !existingRate || (isCurrentQuarter && (isAutoRate || options?.force))
+
+            let quarterAverageRate = existingRate ? parseFloat(existingRate.averageRate) : baseRate
+
+            if (shouldSyncRate) {
+                if (!realtimeRateFetched) {
+                    const rt = await getRealtimeExchangeRate()
+                    if (rt.success && rt.rate) {
+                        fallbackRealtimeRate = Number(rt.rate)
+                    }
+                    realtimeRateFetched = true
+                }
+
+                const fxData = await fetchHistoricalMonthlyFxRates(year, quarter, fallbackRealtimeRate, !!options?.force)
+                quarterAverageRate = fxData.averageRate
+
+                const rateRemarks = `Rata-rata Kurs Q${quarter} ${year} (${fxData.source})`
+                if (!existingRate) {
+                    await db.insert(quarterlyExchangeRates).values({
+                        year,
+                        quarter,
+                        averageRate: fxData.averageRate.toFixed(2),
+                        rateMonth1: fxData.rateMonth1.toFixed(2),
+                        rateMonth2: fxData.rateMonth2.toFixed(2),
+                        rateMonth3: fxData.rateMonth3.toFixed(2),
+                        remarks: rateRemarks,
+                    })
+                } else {
+                    await db
+                        .update(quarterlyExchangeRates)
+                        .set({
+                            averageRate: fxData.averageRate.toFixed(2),
+                            rateMonth1: fxData.rateMonth1.toFixed(2),
+                            rateMonth2: fxData.rateMonth2.toFixed(2),
+                            rateMonth3: fxData.rateMonth3.toFixed(2),
+                            remarks: rateRemarks,
+                            updatedAt: new Date(),
+                        })
+                        .where(eq(quarterlyExchangeRates.id, existingRate.id))
+                }
+            }
+
+            // 2. Sinkronisasi RMI Record jika belum ada atau merupakan kuartal berjalan (Auto)
+            const existingRmis = await db
+                .select()
+                .from(rmiRecords)
+                .where(and(eq(rmiRecords.year, year), eq(rmiRecords.quarter, quarter)))
+                .limit(1)
+
+            const existingRmi = existingRmis[0]
+            const isAutoRmi = existingRmi?.source === "API ICS (Auto)"
+            const shouldSyncRmi = !existingRmi || (isCurrentQuarter && (isAutoRmi || options?.force))
+
+            if (shouldSyncRmi) {
+                const fxIndexVal = baseRate > 0 ? (quarterAverageRate / baseRate) * 100 : 100
+                const rmiVal = calculateRmiValue(nrVal, srVal, cbVal, scVal, frVal, fxIndexVal, weightsConfig)
+                const todayFormatted = new Date().toLocaleDateString("id-ID")
+
+                const rmiPayload = {
+                    year,
+                    quarter,
+                    naturalRubber: nrVal.toFixed(4),
+                    syntheticRubber: srVal.toFixed(4),
+                    carbonBlack: cbVal.toFixed(4),
+                    steelCord: scVal.toFixed(4),
+                    freight: frVal.toFixed(4),
+                    fxIndex: fxIndexVal.toFixed(4),
+                    rmiValue: rmiVal.toFixed(4),
+                    source: "API ICS (Auto)",
+                    remarks: `Disinkronkan otomatis dari API ICS (${todayFormatted})`,
+                }
+
+                if (!existingRmi) {
+                    await db.insert(rmiRecords).values(rmiPayload)
+                } else {
+                    await db
+                        .update(rmiRecords)
+                        .set({
+                            ...rmiPayload,
+                            updatedAt: new Date(),
+                        })
+                        .where(eq(rmiRecords.id, existingRmi.id))
+                }
+                syncedQuarters.push(`${year} Q${quarter}`)
+            }
+        }
+
+        const [latestRmi, latestRates] = await Promise.all([
+            db.select().from(rmiRecords).orderBy(desc(rmiRecords.year), desc(rmiRecords.quarter)),
+            db.select().from(quarterlyExchangeRates).orderBy(desc(quarterlyExchangeRates.year), desc(quarterlyExchangeRates.quarter)),
+        ])
+
+        if (options?.force) {
+            revalidatePath("/dashboard/rmi")
+        }
+
+        return {
+            success: true,
+            syncedQuarters,
+            rmiRecords: latestRmi,
+            quarterlyRates: latestRates,
+        }
+        } catch (error) {
+            console.error("Error auto-syncing RMI & rates:", error)
+            return { success: false, error: "Gagal sinkronisasi otomatis data RMI & Kurs" }
+        }
+    }
+
+    activeRmiSyncPromise = runSync().finally(() => {
+        activeRmiSyncPromise = null
+    })
+    return activeRmiSyncPromise
 }
 
 // -------------------------------------------------------------
