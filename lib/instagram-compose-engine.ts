@@ -1,6 +1,6 @@
 ﻿import path from "path"
 import { promises as fs } from "fs"
-import sharp from "sharp"
+import sharp, { type OverlayOptions } from "sharp"
 
 export type InstagramComposeFormat = "feed" | "portrait" | "story"
 export type InstagramOverlayVariant = "standard" | "white"
@@ -140,7 +140,7 @@ async function makeLogoOverlay(
     canvasWidth: number,
     canvasHeight: number,
     format: InstagramComposeFormat
-): Promise<sharp.OverlayOptions | null> {
+): Promise<OverlayOptions | null> {
     const logoPath = await resolveLogoPath(["cp_logo_alpha.png", "cp_logo.png"])
     if (!logoPath) return null
 
