@@ -159,7 +159,7 @@ export async function fetchDashboardRevenueForecast(filters: DashboardRevenueFil
         ma_oc: 0, ma_ws: 0, ma_fq: 0, ma_br: 0, ma_ag: 0, ma_mc: 0
     };
     const ocNames = ["OCKY HEGAR PRATAMA", "ZULFIKAR", "MUHAMMAD IKBAL LAISA", "NUR SABRINA FAZLIHUL UMAR", "BAMBANG IRAWAN", "TOMMY INDRA ALDINY RAMBE"];
-    const mcNames = ["MICHAEL ADRIAN", "FEBRIAL HARIRI", "LUTHFI YUDISTIRA MAHENDRA", "LUTHFI YUDHISTIRA MAHENDRA"];
+    const mcNames = ["MICHAEL ADRIAN", "FEBRIAL HARIRI", "LUTHFI YUDISTIRA MAHENDRA", "LUTHFI YUDHISTIRA MAHENDRA", "LUTHFI MAHENDRA YUDISTIRA"];
     const agNames = ["AGUNG ARI PRASETIO"];
     const wsNames = ["RIKI DARMAWAN", "GREGORIUS DWIJOSAPUTRA RAHARJO", "KETUT SADHUNATA WISNUKEPAKISAN"];
     const brNames = ["BURI ANTONI", "HARRIZ ICHWAN"];
