@@ -62,10 +62,11 @@ export const GET = cisRoute(async (user) => {
                 brand: products.brand,
                 category: products.category,
                 costSap: products.costSap,
+                sloc: products.sloc,
+                slocDescription: products.slocDescription,
             })
             .from(products)
-            .orderBy(asc(products.materialNumber))
-            .limit(2000),
+            .orderBy(asc(products.materialNumber), asc(products.sloc)),
     ])
 
     const list = qtRows.map((q) => {
@@ -94,16 +95,26 @@ export const GET = cisRoute(async (user) => {
         }
     })
 
+    const descByMaterial = new Map<string, string>()
+    for (const p of productRows) {
+        const desc = (p.description ?? "").trim()
+        if (desc && !descByMaterial.has(p.materialNumber)) {
+            descByMaterial.set(p.materialNumber, desc)
+        }
+    }
+
     return {
         quotations: list,
         customers: customerRows.map((c) => ({ id: c.id, name: c.name, address: c.address ?? "" })),
         products: productRows.map((p) => ({
             id: p.id,
             materialNumber: p.materialNumber,
-            description: p.materialDescription ?? "",
+            description: (p.description ?? "").trim() || descByMaterial.get(p.materialNumber) || "",
             brand: p.brand ?? "",
             category: p.category ?? "",
             cost: toNum(p.costSap),
+            sloc: p.sloc ?? "",
+            slocDescription: p.slocDescription ?? "",
         })),
         currentUser: { id: user.id, name: user.name, email: user.email, role: user.role },
         updatedAt: new Date().toISOString(),
