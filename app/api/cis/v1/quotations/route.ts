@@ -8,6 +8,8 @@ import { checkPermission } from "@/lib/rbac"
 
 export const dynamic = "force-dynamic"
 
+const APP_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparatama.com").replace(/\/+$/, "")
+
 function toNum(v: unknown): number {
     if (typeof v === "number") return Number.isFinite(v) ? v : 0
     const cleaned = String(v ?? "").replace(/,/g, "").trim()
@@ -88,6 +90,7 @@ export const GET = cisRoute(async (user) => {
             validUntil: toIsoDate(q.validUntil),
             itemCount: q.items.length,
             grandTotal,
+            detailUrl: `${APP_ORIGIN}/dashboard/quotations/${q.id}`,
         }
     })
 
@@ -285,6 +288,7 @@ export async function POST(request: Request) {
                     id: created.id,
                     quotationNumber: created.quotationNumber,
                     status: created.status,
+                    detailUrl: `${APP_ORIGIN}/dashboard/quotations/${created.id}`,
                 },
             },
             { status: 201 },
