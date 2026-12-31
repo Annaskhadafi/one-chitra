@@ -1,0 +1,299 @@
+import { asc, desc, eq } from "drizzle-orm"
+import { db } from "@/db"
+import { customers, products, quotationItems, quotations } from "@/db/schema"
+import { findCisUser } from "@/lib/cis/identity"
+import { CisError, cisRoute, requirePermission } from "@/lib/cis/handler"
+import { cisSecret, verifyCisToken } from "@/lib/cis/service-token"
+import { checkPermission } from "@/lib/rbac"
+
+export const dynamic = "force-dynamic"
+
+function toNum(v: unknown): number {
+    if (typeof v === "number") return Number.isFinite(v) ? v : 0
+    const cleaned = String(v ?? "").replace(/,/g, "").trim()
+    const n = Number.parseFloat(cleaned)
+    return Number.isFinite(n) ? n : 0
+}
+
+function toIsoDate(value: Date | string | null | undefined): string | null {
+    if (!value) return null
+    const d = typeof value === "string" ? new Date(value) : value
+    if (Number.isNaN(d.getTime())) return null
+    return d.toISOString().slice(0, 10)
+}
+
+function makeQuotationNumber(): string {
+    const now = new Date()
+    const y = now.getUTCFullYear()
+    const m = String(now.getUTCMonth() + 1).padStart(2, "0")
+    const d = String(now.getUTCDate()).padStart(2, "0")
+    const rand = String(Math.floor(1000 + Math.random() * 9000))
+    return `QT-${y}${m}${d}-${rand}`
+}
+
+/**
+ * List quotations + lookup options (customers, products with costSap for margin check).
+ */
+export const GET = cisRoute(async (user) => {
+    await requirePermission(user, "quotations")
+
+    const [qtRows, customerRows, productRows] = await Promise.all([
+        db.query.quotations.findMany({
+            with: {
+                customer: { columns: { name: true } },
+                salesPerson: { columns: { name: true, email: true } },
+                items: { columns: { quantity: true, unitPrice: true, discount: true, tax: true } },
+            },
+            orderBy: [desc(quotations.quotationDate), desc(quotations.id)],
+            limit: 200,
+        }),
+        db
+            .select({ id: customers.id, name: customers.name, address: customers.address })
+            .from(customers)
+            .orderBy(asc(customers.name))
+            .limit(1000),
+        db
+            .select({
+                id: products.id,
+                materialNumber: products.materialNumber,
+                description: products.materialDescription,
+                brand: products.brand,
+                category: products.category,
+                costSap: products.costSap,
+            })
+            .from(products)
+            .orderBy(asc(products.materialNumber))
+            .limit(2000),
+    ])
+
+    const list = qtRows.map((q) => {
+        const itemsSubtotal = q.items.reduce((s, it) => {
+            const line = Math.max(0, toNum(it.quantity) * toNum(it.unitPrice) - toNum(it.discount))
+            return s + line
+        }, 0)
+        const disc = q.discountType === "percentage" ? itemsSubtotal * (toNum(q.discount) / 100) : toNum(q.discount)
+        const afterDisc = Math.max(0, itemsSubtotal - disc)
+        const taxAmt = afterDisc * (toNum(q.tax) / 100)
+        const grandTotal = Math.max(0, afterDisc + taxAmt + toNum(q.shipping))
+        return {
+            id: q.id,
+            quotationNumber: q.quotationNumber ?? `QT-${q.id}`,
+            customerId: q.customerId,
+            customerName: q.customer?.name ?? "-",
+            salesName: q.salesPerson?.name || q.salesPerson?.email || "",
+            subject: q.subject ?? "",
+            status: q.status ?? "draft",
+            currency: q.currency ?? "IDR",
+            quotationDate: toIsoDate(q.quotationDate),
+            validUntil: toIsoDate(q.validUntil),
+            itemCount: q.items.length,
+            grandTotal,
+        }
+    })
+
+    return {
+        quotations: list,
+        customers: customerRows.map((c) => ({ id: c.id, name: c.name, address: c.address ?? "" })),
+        products: productRows.map((p) => ({
+            id: p.id,
+            materialNumber: p.materialNumber,
+            description: p.materialDescription ?? "",
+            brand: p.brand ?? "",
+            category: p.category ?? "",
+            cost: toNum(p.costSap),
+        })),
+        currentUser: { id: user.id, name: user.name, email: user.email, role: user.role },
+        updatedAt: new Date().toISOString(),
+    }
+})
+
+type CreateItemInput = {
+    productId?: number | null
+    description?: string
+    quantity: number
+    unitPrice: number
+    discount?: number
+    tax?: number
+}
+
+type CreateQuotationBody = {
+    customerId: number
+    subject?: string
+    attn?: string
+    currency?: string
+    validUntil?: string | null
+    paymentTerms?: string
+    notes?: string
+    discountType?: "fixed" | "percentage"
+    discount?: number
+    tax?: number
+    shipping?: number
+    items: CreateItemInput[]
+}
+
+/**
+ * Buat Quotation baru langsung ke /dashboard/quotations dengan validasi ketat (tidak boleh minus & cek margin).
+ */
+export async function POST(request: Request) {
+    const secret = cisSecret()
+    if (!secret) return Response.json({ error: "API CIS belum diaktifkan" }, { status: 503 })
+
+    const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1]
+    const email = bearer ? verifyCisToken(bearer, secret, "one-chitra") : null
+    if (!email) return Response.json({ error: "Token layanan tidak sah" }, { status: 401 })
+
+    try {
+        const user = await findCisUser(email)
+        if (!user) throw new CisError(403, "Email ini tidak punya akun ONE-CHITRA yang aktif")
+
+        try {
+            const session = { user: { id: user.id } } as Parameters<typeof checkPermission>[2]
+            await checkPermission("quotations", "create", session)
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : ""
+            if (msg.startsWith("Permission denied") || msg === "User has no assigned role") {
+                throw new CisError(403, "Akun Anda belum punya izin membuat Quotation di ONE-CHITRA")
+            }
+            throw err
+        }
+
+        const body = (await request.json().catch(() => null)) as CreateQuotationBody | null
+        if (!body || !Number.isInteger(body.customerId) || body.customerId <= 0) {
+            throw new CisError(400, "Customer wajib dipilih")
+        }
+        if (!Array.isArray(body.items) || body.items.length === 0) {
+            throw new CisError(400, "Minimal 1 item wajib ditambahkan")
+        }
+
+        const discountType = body.discountType === "percentage" ? "percentage" : "fixed"
+        const headerDiscount = toNum(body.discount)
+        const headerTax = toNum(body.tax)
+        const shipping = toNum(body.shipping)
+        if (headerDiscount < 0 || headerTax < 0 || shipping < 0) {
+            throw new CisError(400, "Diskon, pajak, dan ongkir tidak boleh bernilai negatif")
+        }
+        if (discountType === "percentage" && headerDiscount > 100) {
+            throw new CisError(400, "Diskon persentase tidak boleh lebih dari 100%")
+        }
+
+        let subtotal = 0
+        const validatedItems: Array<{
+            productId: number | null
+            description: string
+            quantity: number
+            unitPrice: number
+            discount: number
+            tax: number
+        }> = []
+
+        for (let idx = 0; idx < body.items.length; idx++) {
+            const raw = body.items[idx]!
+            const qty = Math.floor(toNum(raw.quantity))
+            const unitPrice = toNum(raw.unitPrice)
+            const discount = toNum(raw.discount)
+            const tax = toNum(raw.tax)
+            if (qty < 1) throw new CisError(400, `Baris ${idx + 1}: qty minimal 1`)
+            if (unitPrice < 0) throw new CisError(400, `Baris ${idx + 1}: harga satuan tidak boleh negatif`)
+            if (discount < 0) throw new CisError(400, `Baris ${idx + 1}: diskon tidak boleh negatif`)
+            if (tax < 0) throw new CisError(400, `Baris ${idx + 1}: pajak tidak boleh negatif`)
+            const gross = qty * unitPrice
+            if (discount > gross) throw new CisError(400, `Baris ${idx + 1}: diskon melebihi total harga baris`)
+
+            let descText = (raw.description ?? "").trim()
+            if (raw.productId && Number.isInteger(raw.productId) && raw.productId > 0) {
+                const [prod] = await db
+                    .select({
+                        id: products.id,
+                        materialNumber: products.materialNumber,
+                        materialDescription: products.materialDescription,
+                        costSap: products.costSap,
+                    })
+                    .from(products)
+                    .where(eq(products.id, raw.productId))
+                    .limit(1)
+                if (prod) {
+                    if (!descText) descText = `${prod.materialNumber} - ${prod.materialDescription ?? ""}`.trim()
+                    const cost = toNum(prod.costSap)
+                    const effectivePrice = (gross - discount) / qty
+                    if (cost > 0 && effectivePrice < cost) {
+                        throw new CisError(400, `Baris ${idx + 1} (${prod.materialNumber}): margin negatif! Harga bersih di bawah modal.`)
+                    }
+                }
+            }
+
+            subtotal += gross - discount
+            validatedItems.push({
+                productId: raw.productId && raw.productId > 0 ? raw.productId : null,
+                description: descText || "Item",
+                quantity: qty,
+                unitPrice,
+                discount,
+                tax,
+            })
+        }
+
+        const discAmt = discountType === "percentage" ? subtotal * (headerDiscount / 100) : headerDiscount
+        if (discAmt > subtotal) {
+            throw new CisError(400, "Diskon total tidak boleh melebihi subtotal")
+        }
+
+        const quotationNumber = makeQuotationNumber()
+        const validUntilDate = body.validUntil ? new Date(body.validUntil) : null
+        const validUntil = validUntilDate && !Number.isNaN(validUntilDate.getTime()) ? validUntilDate : null
+
+        const created = await db.transaction(async (tx) => {
+            const [inserted] = await tx
+                .insert(quotations)
+                .values({
+                    quotationNumber,
+                    customerId: body.customerId,
+                    quotationDate: new Date(),
+                    validUntil,
+                    subject: (body.subject ?? "").trim() || null,
+                    attn: (body.attn ?? "").trim() || null,
+                    paymentTerms: (body.paymentTerms ?? "").trim() || null,
+                    notes: (body.notes ?? "").trim() || null,
+                    currency: (body.currency ?? "IDR").trim().toUpperCase(),
+                    discountType,
+                    discount: headerDiscount.toFixed(2),
+                    tax: headerTax.toFixed(2),
+                    shipping: shipping.toFixed(2),
+                    status: "draft",
+                    createdBy: user.id,
+                    salesPersonId: user.id,
+                })
+                .returning()
+
+            await tx.insert(quotationItems).values(
+                validatedItems.map((it) => ({
+                    quotationId: inserted.id,
+                    productId: it.productId,
+                    description: it.description,
+                    quantity: it.quantity,
+                    unitPrice: it.unitPrice.toFixed(2),
+                    discount: it.discount.toFixed(2),
+                    tax: it.tax.toFixed(2),
+                })),
+            )
+            return inserted
+        })
+
+        return Response.json(
+            {
+                success: true,
+                quotation: {
+                    id: created.id,
+                    quotationNumber: created.quotationNumber,
+                    status: created.status,
+                },
+            },
+            { status: 201 },
+        )
+    } catch (error) {
+        if (error instanceof CisError) {
+            return Response.json({ error: error.message }, { status: error.status })
+        }
+        console.error("[cis/v1/quotations POST]", error)
+        return Response.json({ error: "Gagal menyimpan Quotation" }, { status: 500 })
+    }
+}
