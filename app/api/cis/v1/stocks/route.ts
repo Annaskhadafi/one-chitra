@@ -16,7 +16,7 @@ function classifyStatus(total: number, minStock: number): StockLevelStatus {
 
 /**
  * Mirror read-only dari /dashboard/stocks untuk aplikasi mobile CIS.
- * Harga, biaya, dan nilai persediaan sengaja tidak dikirim ke ponsel.
+ * Mengembalikan seluruh SKU sesuai hak akses gudang pengguna (tanpa harga/valuasi).
  */
 export const GET = cisRoute(async (user, url) => {
     await requirePermission(user, "stocks")
@@ -27,8 +27,8 @@ export const GET = cisRoute(async (user, url) => {
     const warehouseFilter = url.searchParams.get("warehouse")?.trim().toLowerCase() ?? ""
     const statusFilter = url.searchParams.get("status")?.trim().toLowerCase() ?? ""
     const brandFilter = url.searchParams.get("brand")?.trim().toLowerCase() ?? ""
-    const limitRaw = Number.parseInt(url.searchParams.get("limit") ?? "300", 10)
-    const limit = Number.isFinite(limitRaw) ? Math.min(1000, Math.max(1, limitRaw)) : 300
+    const limitRaw = Number.parseInt(url.searchParams.get("limit") ?? "10000", 10)
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(20000, limitRaw) : 10000
 
     const scope = await getWarehouseAccessContextForUserId(user.id, "view")
     if (!scope.isGlobal && scope.warehouseIds.length === 0) {
@@ -81,14 +81,14 @@ export const GET = cisRoute(async (user, url) => {
         const minStock = Number(row.minStock) || 0
         const booked = (Number(row.booked) || 0) + (Number(row.draftBooked) || 0)
         const available = Math.max(0, total - booked)
-        const warehouseName = row.warehouse || row.sloc || "Unknown"
+        const warehouseName = (row.warehouse || row.sloc || "Unknown").trim()
         const status = classifyStatus(total, minStock)
         return {
             id: row.id,
-            materialNumber: row.materialNumber ?? "",
-            description: row.description ?? "",
-            brand: row.brand ?? "",
-            sloc: row.sloc ?? "",
+            materialNumber: (row.materialNumber ?? "").trim(),
+            description: (row.description ?? "").trim(),
+            brand: (row.brand ?? "").trim(),
+            sloc: (row.sloc ?? "").trim(),
             warehouse: warehouseName,
             total,
             minStock,
@@ -136,8 +136,8 @@ export const GET = cisRoute(async (user, url) => {
     }
 
     const warehouseSummary = Array.from(whMap.values())
-        .filter((w) => w.safe > 0 || w.low > 0)
-        .sort((a, b) => b.safe + b.low - (a.safe + a.low))
+        .filter((w) => w.safe > 0 || w.low > 0 || w.out > 0)
+        .sort((a, b) => b.safe + b.low + b.out - (a.safe + a.low + a.out))
 
     const summary = {
         totalSku: filtered.length,
