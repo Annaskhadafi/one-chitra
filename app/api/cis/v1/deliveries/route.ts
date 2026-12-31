@@ -14,6 +14,7 @@ function toIsoDate(value: Date | string | null | undefined): string | null {
 
 /**
  * Mirror read-only dari /dashboard/deliveries untuk aplikasi mobile CIS.
+ * Termasuk lookup nama Sales dari /dashboard/sales-orders -> /dashboard/security/users (email/nama).
  * Biaya operasional pengiriman tidak dikirim ke ponsel.
  */
 export const GET = cisRoute(async (user, url) => {
@@ -24,25 +25,32 @@ export const GET = cisRoute(async (user, url) => {
 
     const statusFilter = url.searchParams.get("status")?.trim().toLowerCase() ?? ""
     const doStatusFilter = url.searchParams.get("doStatus")?.trim().toLowerCase() ?? ""
-    const limitRaw = Number.parseInt(url.searchParams.get("limit") ?? "250", 10)
-    const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 250
+    const limitRaw = Number.parseInt(url.searchParams.get("limit") ?? "500", 10)
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(2000, limitRaw) : 500
 
     const rows = await db.query.deliveries.findMany({
         with: {
             salesOrder: {
                 columns: { invoiceNumber: true, customerPo: true },
-                with: { customer: { columns: { name: true } } },
+                with: {
+                    customer: { columns: { name: true } },
+                    salesPerson: { columns: { name: true, email: true } },
+                    createdByUser: { columns: { name: true, email: true } },
+                },
             },
             warehouse: { columns: { sloc: true, description: true } },
             items: { columns: { orderedQuantity: true, deliveredQuantity: true } },
         },
         orderBy: [desc(deliveries.scheduledDate), desc(deliveries.id)],
-        limit: 500,
+        limit: 2000,
     })
 
     const normalized = rows.map((r) => {
         const totalOrderedQty = r.items.reduce((s, i) => s + (Number(i.orderedQuantity) || 0), 0)
         const totalDeliveredQty = r.items.reduce((s, i) => s + (Number(i.deliveredQuantity) || 0), 0)
+        const salesUser = r.salesOrder?.salesPerson ?? r.salesOrder?.createdByUser ?? null
+        const salesEmail = (salesUser?.email ?? "").trim()
+        const salesName = (salesUser?.name ?? salesEmail ?? "").trim()
         return {
             id: r.id,
             deliveryNumber: r.deliveryNumber ?? "",
@@ -50,6 +58,8 @@ export const GET = cisRoute(async (user, url) => {
             salesOrderNumber: r.salesOrder?.invoiceNumber ?? "",
             customerPo: r.salesOrder?.customerPo ?? "",
             customerName: r.salesOrder?.customer?.name ?? "",
+            salesName,
+            salesEmail,
             status: r.status ?? "scheduled",
             doStatus: r.doStatus ?? "Pending",
             deliveryType: r.deliveryType ?? "full",
@@ -84,6 +94,8 @@ export const GET = cisRoute(async (user, url) => {
             item.salesOrderNumber,
             item.customerPo,
             item.customerName,
+            item.salesName,
+            item.salesEmail,
             item.driverName,
             item.vehicleNumber,
             item.vendorName,
@@ -125,6 +137,7 @@ export const GET = cisRoute(async (user, url) => {
             statuses: uniq(normalized.map((i) => i.status)),
             doStatuses: uniq(normalized.map((i) => i.doStatus)),
             warehouses: uniq(normalized.map((i) => i.warehouse)),
+            sales: uniq(normalized.map((i) => i.salesName)),
         },
         updatedAt: new Date().toISOString(),
     }
