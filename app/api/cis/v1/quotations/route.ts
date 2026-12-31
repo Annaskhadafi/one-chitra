@@ -50,7 +50,7 @@ export const GET = cisRoute(async (user) => {
             limit: 200,
         }),
         db
-            .select({ id: customers.id, name: customers.name, address: customers.address })
+            .select({ id: customers.id, name: customers.name, address: customers.address1 })
             .from(customers)
             .orderBy(asc(customers.name))
             .limit(1000),
