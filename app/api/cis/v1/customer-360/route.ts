@@ -1,6 +1,6 @@
 import { asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm"
 import { db } from "@/db"
-import { customers, quotations, salesOrders } from "@/db/schema"
+import { customers, deliveries, quotations, salesOrders, stockLevels } from "@/db/schema"
 import { salesRevenueSap } from "@/db/schema/sap"
 import { CisError, cisRoute, requirePermission } from "@/lib/cis/handler"
 
@@ -23,9 +23,10 @@ function toDocUrl(doc: string | null | undefined): string | null {
 }
 
 /**
- * Customer 360 read-only untuk aplikasi mobile CIS.
- * - Tanpa ?id=: mengembalikan daftar customer (dengan flag isMine berdasarkan SO user login).
- * - Dengan ?id=<customerId>: mengembalikan profil 1 layar (info PIC, revenue, SO, quotation).
+ * Customer 360 CRM lengkap untuk aplikasi mobile CIS:
+ * - Tanpa ?id=: daftar customer (flag isMine berdasarkan SO user login).
+ * - Dengan ?id=<customerId>: info PIC, health signal, Revenue per tahun/grup, Outstanding SO (belum kirim + stok),
+ *   70 produk terakhir dibeli, Quotation, dan riwayat Sales Order.
  */
 export const GET = cisRoute(async (user, url) => {
     await requirePermission(user, "customers")
@@ -53,34 +54,171 @@ export const GET = cisRoute(async (user, url) => {
 
         if (!customer) throw new CisError(404, "Customer tidak ditemukan")
 
-        const [soRows, qtRows, revRows] = await Promise.all([
+        const custWhere = or(
+            eq(salesRevenueSap.customer, customer.customerCode),
+            ilike(salesRevenueSap.customerName, customer.name),
+        )
+        const yearExpr = sql<string>`EXTRACT(YEAR FROM ${salesRevenueSap.billingDate})::int::text`
+        const groupExpr = sql<string>`
+            CASE
+                WHEN TRIM(${salesRevenueSap.revType}) IN ('Trading') AND ${salesRevenueSap.matGrp1Desc} = 'CP TIRE' THEN 'Tire'
+                WHEN TRIM(${salesRevenueSap.revType}) IN ('Repair', 'Service') THEN 'Services'
+                WHEN ${salesRevenueSap.matGrp1Desc} = 'CP ACCESSORIES' THEN 'Accessories'
+                ELSE 'Others'
+            END
+        `
+
+        const [soRows, qtRows, revRows, revByYearRows, revByGroupRows, lastProductsRows] = await Promise.all([
             db.query.salesOrders.findMany({
                 where: eq(salesOrders.customerId, customerId),
-                with: { salesPerson: { columns: { name: true, email: true } } },
+                with: {
+                    salesPerson: { columns: { name: true, email: true } },
+                    items: { with: { product: { columns: { id: true, materialNumber: true, materialDescription: true } } } },
+                },
                 orderBy: [desc(salesOrders.salesDate), desc(salesOrders.id)],
-                limit: 30,
+                limit: 50,
             }),
             db.query.quotations.findMany({
                 where: eq(quotations.customerId, customerId),
                 with: { items: { columns: { quantity: true, unitPrice: true, discount: true } } },
                 orderBy: [desc(quotations.quotationDate), desc(quotations.id)],
-                limit: 30,
+                limit: 40,
             }),
             db
                 .select({
                     totalRevenue: sql<number>`COALESCE(SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0)), 0)`,
                     totalProfit: sql<number>`COALESCE(SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0) - COALESCE(${salesRevenueSap.costOfSales}, 0)), 0)`,
+                    lastBillingDate: sql<string | null>`MAX(${salesRevenueSap.billingDate})::text`,
                 })
                 .from(salesRevenueSap)
-                .where(
-                    or(
-                        eq(salesRevenueSap.customer, customer.customerCode),
-                        ilike(salesRevenueSap.customerName, customer.name),
-                    ),
-                ),
+                .where(custWhere),
+            db
+                .select({
+                    year: yearExpr,
+                    revenue: sql<number>`COALESCE(SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0)), 0)`,
+                    profit: sql<number>`COALESCE(SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0) - COALESCE(${salesRevenueSap.costOfSales}, 0)), 0)`,
+                })
+                .from(salesRevenueSap)
+                .where(custWhere)
+                .groupBy(yearExpr)
+                .orderBy(yearExpr),
+            db
+                .select({
+                    group: groupExpr,
+                    revenue: sql<number>`COALESCE(SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0)), 0)`,
+                })
+                .from(salesRevenueSap)
+                .where(custWhere)
+                .groupBy(groupExpr)
+                .orderBy(desc(sql`COALESCE(SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0)), 0)`)),
+            db
+                .select({
+                    id: salesRevenueSap.salesRevId,
+                    billingDate: salesRevenueSap.billingDate,
+                    billingNo: salesRevenueSap.billingNo,
+                    materialNo: salesRevenueSap.materialNo,
+                    materialDescription: salesRevenueSap.materialDescription,
+                    revType: salesRevenueSap.revType,
+                    qty: salesRevenueSap.qty,
+                    uom: salesRevenueSap.uom,
+                    curr: salesRevenueSap.curr,
+                    revenueInDocCurr: salesRevenueSap.revenueInDocCurr,
+                })
+                .from(salesRevenueSap)
+                .where(custWhere)
+                .orderBy(desc(salesRevenueSap.billingDate), desc(salesRevenueSap.salesRevId))
+                .limit(70),
         ])
 
-        const rev = revRows[0] ?? { totalRevenue: 0, totalProfit: 0 }
+        // Build outstanding (unshipped) deliveries for this customer's SOs
+        const soIds = soRows.map((s) => s.id)
+        const deliveredBySo = new Map<number, number>()
+        const deliveredBySoProd = new Map<string, number>()
+        if (soIds.length > 0) {
+            const delRows = await db.query.deliveries.findMany({
+                where: inArray(deliveries.salesOrderId, soIds),
+                with: { items: { columns: { productId: true, deliveredQuantity: true } } },
+            })
+            for (const d of delRows) {
+                if ((d.status ?? "").toLowerCase() === "cancelled") continue
+                for (const it of d.items) {
+                    const q = Number(it.deliveredQuantity) || 0
+                    deliveredBySo.set(d.salesOrderId, (deliveredBySo.get(d.salesOrderId) ?? 0) + q)
+                    const key = `${d.salesOrderId}:${it.productId}`
+                    deliveredBySoProd.set(key, (deliveredBySoProd.get(key) ?? 0) + q)
+                }
+            }
+        }
+
+        const candidateOutstanding = soRows.filter((so) => {
+            const st = (so.status ?? "").toLowerCase()
+            if (st === "cancelled" || st === "draft") return false
+            const ordered = so.items.reduce((s, i) => s + (Number(i.quantity) || 0), 0)
+            const delivered = deliveredBySo.get(so.id) ?? 0
+            return ordered > 0 && ordered > delivered
+        })
+
+        const prodIds = Array.from(
+            new Set(
+                candidateOutstanding.flatMap((so) => so.items.map((i) => i.productId).filter((pid): pid is number => typeof pid === "number")),
+            ),
+        )
+        const stockByProd = new Map<number, number>()
+        if (prodIds.length > 0) {
+            const stocks = await db
+                .select({
+                    productId: stockLevels.productId,
+                    total: stockLevels.totalStock,
+                    booked: stockLevels.bookedStock,
+                    draftBooked: stockLevels.draftBookedStock,
+                })
+                .from(stockLevels)
+                .where(inArray(stockLevels.productId, prodIds))
+            for (const st of stocks) {
+                const avail = Math.max(0, (Number(st.total) || 0) - (Number(st.booked) || 0) - (Number(st.draftBooked) || 0))
+                stockByProd.set(st.productId, (stockByProd.get(st.productId) ?? 0) + avail)
+            }
+        }
+
+        const outstanding = candidateOutstanding.map((so) => {
+            const items = so.items
+                .map((it) => {
+                    const orderedQty = Number(it.quantity) || 0
+                    const deliveredQty = it.productId ? deliveredBySoProd.get(`${so.id}:${it.productId}`) ?? 0 : 0
+                    const remainingQty = Math.max(0, orderedQty - deliveredQty)
+                    const availableStock = it.productId ? stockByProd.get(it.productId) ?? 0 : 0
+                    return {
+                        materialNumber: it.product?.materialNumber ?? "",
+                        description: it.description || it.product?.materialDescription || "-",
+                        remainingQty,
+                        availableStock,
+                    }
+                })
+                .filter((i) => i.remainingQty > 0)
+
+            const hasOut = items.some((i) => i.availableStock <= 0)
+            const hasPartial = items.some((i) => i.availableStock > 0 && i.availableStock < i.remainingQty)
+            const stockIssue = hasOut ? "out" : hasPartial ? "partial" : "ready"
+            return {
+                id: so.id,
+                invoiceNumber: so.invoiceNumber ?? `SO-${so.id}`,
+                customerPo: so.customerPo ?? "",
+                poDocumentUrl: toDocUrl(so.poDocument),
+                salesDate: toIsoDate(so.salesDate),
+                salesName: so.salesPerson?.name || so.salesPerson?.email || "",
+                remainingQty: items.reduce((s, i) => s + i.remainingQty, 0),
+                stockIssue,
+                items: items.slice(0, 6),
+            }
+        })
+
+        const rev = revRows[0] ?? { totalRevenue: 0, totalProfit: 0, lastBillingDate: null }
+        const totalRevenue = Number(rev.totalRevenue) || 0
+        const totalProfit = Number(rev.totalProfit) || 0
+        const lastOrderDate = toIsoDate(rev.lastBillingDate || soRows[0]?.salesDate || null)
+        const daysSinceLastOrder = lastOrderDate
+            ? Math.max(0, Math.floor((Date.now() - new Date(lastOrderDate).getTime()) / 86_400_000))
+            : null
 
         return {
             customer: {
@@ -93,11 +231,51 @@ export const GET = cisRoute(async (user, url) => {
                 businessCategory: customer.businessCategory ?? "",
             },
             summary: {
-                totalRevenue: Number(rev.totalRevenue) || 0,
-                totalProfit: Number(rev.totalProfit) || 0,
+                totalRevenue,
+                totalProfit,
+                grossMarginPct: totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0,
                 salesOrderCount: soRows.length,
+                outstandingCount: outstanding.length,
                 quotationCount: qtRows.length,
+                lastOrderDate,
+                daysSinceLastOrder,
+                healthStatus:
+                    daysSinceLastOrder === null
+                        ? "new"
+                        : daysSinceLastOrder <= 45
+                          ? "active"
+                          : daysSinceLastOrder <= 120
+                            ? "warm"
+                            : "at_risk",
             },
+            revenueByYear: revByYearRows
+                .filter((r) => r.year)
+                .map((r) => ({
+                    year: String(r.year),
+                    revenue: Number(r.revenue) || 0,
+                    profit: Number(r.profit) || 0,
+                })),
+            revenueByGroup: revByGroupRows.map((r) => {
+                const revenue = Number(r.revenue) || 0
+                return {
+                    name: r.group,
+                    revenue,
+                    sharePct: totalRevenue > 0 ? (revenue / totalRevenue) * 100 : 0,
+                }
+            }),
+            outstanding,
+            lastProducts: lastProductsRows.map((p) => ({
+                id: p.id,
+                billingDate: toIsoDate(p.billingDate),
+                billingNo: p.billingNo ?? "",
+                materialNo: p.materialNo ?? "",
+                description: p.materialDescription ?? "-",
+                revType: p.revType ?? "",
+                qty: Number(p.qty) || 0,
+                uom: p.uom ?? "",
+                currency: p.curr ?? "IDR",
+                revenue: Number(p.revenueInDocCurr) || 0,
+            })),
             salesOrders: soRows.map((so) => ({
                 id: so.id,
                 invoiceNumber: so.invoiceNumber ?? `SO-${so.id}`,

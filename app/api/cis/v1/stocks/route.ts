@@ -99,18 +99,24 @@ export const GET = cisRoute(async (user, url) => {
         }
     })
 
-    const filtered = normalized.filter((item) => {
-        if (warehouseFilter && item.warehouse.toLowerCase() !== warehouseFilter && item.sloc.toLowerCase() !== warehouseFilter) {
-            return false
-        }
-        if (statusFilter && statusFilter !== "all" && item.status !== statusFilter) {
-            return false
-        }
-        if (brandFilter && item.brand.toLowerCase() !== brandFilter) {
-            return false
-        }
-        return true
-    })
+    const filtered = normalized
+        .filter((item) => {
+            if (warehouseFilter && item.warehouse.toLowerCase() !== warehouseFilter && item.sloc.toLowerCase() !== warehouseFilter) {
+                return false
+            }
+            if (statusFilter && statusFilter !== "all" && item.status !== statusFilter) {
+                return false
+            }
+            if (brandFilter && item.brand.toLowerCase() !== brandFilter) {
+                return false
+            }
+            return true
+        })
+        .sort((a, b) => {
+            if (b.available !== a.available) return b.available - a.available
+            if (b.total !== a.total) return b.total - a.total
+            return a.materialNumber.localeCompare(b.materialNumber)
+        })
 
     const whMap = new Map<
         string,
