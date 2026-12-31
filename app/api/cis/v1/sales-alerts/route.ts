@@ -146,7 +146,10 @@ export const GET = cisRoute(async (user, url) => {
 
     const noStock = noStockRows
         .map((n) => {
-            const availableStock = availByProductId.get(n.productId) ?? availByMaterial.get(n.materialNumber.toUpperCase()) ?? 0
+            const availableStock =
+                (n.productId !== null ? availByProductId.get(n.productId) : undefined) ??
+                availByMaterial.get(n.materialNumber.toUpperCase()) ??
+                0
             return {
                 allocationId: n.allocationId,
                 salesOrderId: n.salesOrderId,
