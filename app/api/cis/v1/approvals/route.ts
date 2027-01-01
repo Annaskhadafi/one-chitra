@@ -4,6 +4,7 @@ import { quotationApprovalProgress } from "@/db/schema/approval-quotation-engine
 import { quotations } from "@/db/schema/quotations"
 import { CisError, cisRoute } from "@/lib/cis/handler"
 import { findCisUser } from "@/lib/cis/identity"
+import { calcCisQuotationGrandTotal } from "@/lib/cis/quotation-math"
 import { cisSecret, verifyCisToken } from "@/lib/cis/service-token"
 
 export const dynamic = "force-dynamic"
@@ -47,17 +48,14 @@ export const GET = cisRoute(async (user, url) => {
               with: {
                   customer: { columns: { name: true } },
                   salesPerson: { columns: { name: true, email: true } },
-                  items: { columns: { quantity: true, unitPrice: true, discount: true } },
+                  items: { columns: { quantity: true, unitPrice: true, discount: true, tax: true } },
               },
           })
         : []
 
     const qtMap = new Map(
         qtRows.map((q) => {
-            const subtotal = q.items.reduce((s, it) => s + Math.max(0, toNum(it.quantity) * toNum(it.unitPrice) - toNum(it.discount)), 0)
-            const disc = q.discountType === "percentage" ? subtotal * (toNum(q.discount) / 100) : toNum(q.discount)
-            const afterDisc = Math.max(0, subtotal - disc)
-            const grandTotal = Math.max(0, afterDisc + afterDisc * (toNum(q.tax) / 100) + toNum(q.shipping))
+            const { grandTotal } = calcCisQuotationGrandTotal(q)
             return [
                 q.id,
                 {

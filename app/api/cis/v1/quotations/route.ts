@@ -3,6 +3,7 @@ import { db } from "@/db"
 import { customers, products, quotationItems, quotations } from "@/db/schema"
 import { findCisUser } from "@/lib/cis/identity"
 import { CisError, cisRoute, requirePermission } from "@/lib/cis/handler"
+import { calcCisQuotationGrandTotal, normalizeCisHeaderTaxForStorage, toCisNum } from "@/lib/cis/quotation-math"
 import { cisSecret, verifyCisToken } from "@/lib/cis/service-token"
 import { checkPermission } from "@/lib/rbac"
 
@@ -11,10 +12,7 @@ export const dynamic = "force-dynamic"
 const APP_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparatama.com").replace(/\/+$/, "")
 
 function toNum(v: unknown): number {
-    if (typeof v === "number") return Number.isFinite(v) ? v : 0
-    const cleaned = String(v ?? "").replace(/,/g, "").trim()
-    const n = Number.parseFloat(cleaned)
-    return Number.isFinite(n) ? n : 0
+    return toCisNum(v)
 }
 
 function toIsoDate(value: Date | string | null | undefined): string | null {
@@ -44,7 +42,19 @@ export const GET = cisRoute(async (user) => {
             with: {
                 customer: { columns: { name: true } },
                 salesPerson: { columns: { name: true, email: true } },
-                items: { columns: { quantity: true, unitPrice: true, discount: true, tax: true } },
+                items: {
+                    columns: {
+                        productId: true,
+                        description: true,
+                        quantity: true,
+                        unitPrice: true,
+                        discount: true,
+                        tax: true,
+                    },
+                    with: {
+                        product: { columns: { materialNumber: true } },
+                    },
+                },
             },
             orderBy: [desc(quotations.quotationDate), desc(quotations.id)],
             limit: 200,
@@ -53,7 +63,7 @@ export const GET = cisRoute(async (user) => {
             .select({ id: customers.id, name: customers.name, address: customers.address1 })
             .from(customers)
             .orderBy(asc(customers.name))
-            .limit(1000),
+            .limit(5000),
         db
             .select({
                 id: products.id,
@@ -70,14 +80,7 @@ export const GET = cisRoute(async (user) => {
     ])
 
     const list = qtRows.map((q) => {
-        const itemsSubtotal = q.items.reduce((s, it) => {
-            const line = Math.max(0, toNum(it.quantity) * toNum(it.unitPrice) - toNum(it.discount))
-            return s + line
-        }, 0)
-        const disc = q.discountType === "percentage" ? itemsSubtotal * (toNum(q.discount) / 100) : toNum(q.discount)
-        const afterDisc = Math.max(0, itemsSubtotal - disc)
-        const taxAmt = afterDisc * (toNum(q.tax) / 100)
-        const grandTotal = Math.max(0, afterDisc + taxAmt + toNum(q.shipping))
+        const { grandTotal } = calcCisQuotationGrandTotal(q)
         return {
             id: q.id,
             quotationNumber: q.quotationNumber ?? `QT-${q.id}`,
@@ -91,6 +94,15 @@ export const GET = cisRoute(async (user) => {
             validUntil: toIsoDate(q.validUntil),
             itemCount: q.items.length,
             grandTotal,
+            items: q.items.map((it) => ({
+                productId: it.productId ?? null,
+                materialNumber: it.product?.materialNumber ?? "",
+                description: it.description ?? "",
+                quantity: toNum(it.quantity),
+                unitPrice: toNum(it.unitPrice),
+                discount: toNum(it.discount),
+                tax: toNum(it.tax),
+            })),
             detailUrl: `${APP_ORIGIN}/dashboard/quotations/${q.id}`,
         }
     })
@@ -251,6 +263,7 @@ export async function POST(request: Request) {
             throw new CisError(400, "Diskon total tidak boleh melebihi subtotal")
         }
 
+        const storedTax = normalizeCisHeaderTaxForStorage(Math.max(0, subtotal - discAmt), headerTax)
         const quotationNumber = makeQuotationNumber()
         const validUntilDate = body.validUntil ? new Date(body.validUntil) : null
         const validUntil = validUntilDate && !Number.isNaN(validUntilDate.getTime()) ? validUntilDate : null
@@ -270,7 +283,7 @@ export async function POST(request: Request) {
                     currency: (body.currency ?? "IDR").trim().toUpperCase(),
                     discountType,
                     discount: headerDiscount.toFixed(2),
-                    tax: headerTax.toFixed(2),
+                    tax: storedTax.toFixed(2),
                     shipping: shipping.toFixed(2),
                     status: "draft",
                     createdBy: user.id,

@@ -3,6 +3,7 @@ import { db } from "@/db"
 import { customers, deliveries, quotations, salesOrders, stockLevels } from "@/db/schema"
 import { salesRevenueSap } from "@/db/schema/sap"
 import { CisError, cisRoute, requirePermission } from "@/lib/cis/handler"
+import { calcCisQuotationGrandTotal } from "@/lib/cis/quotation-math"
 
 export const dynamic = "force-dynamic"
 
@@ -80,7 +81,7 @@ export const GET = cisRoute(async (user, url) => {
             }),
             db.query.quotations.findMany({
                 where: eq(quotations.customerId, customerId),
-                with: { items: { columns: { quantity: true, unitPrice: true, discount: true } } },
+                with: { items: { columns: { quantity: true, unitPrice: true, discount: true, tax: true } } },
                 orderBy: [desc(quotations.quotationDate), desc(quotations.id)],
                 limit: 40,
             }),
@@ -286,13 +287,7 @@ export const GET = cisRoute(async (user, url) => {
                 salesName: so.salesPerson?.name || so.salesPerson?.email || "",
             })),
             quotations: qtRows.map((q) => {
-                const sub = q.items.reduce(
-                    (s, it) => s + Math.max(0, (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0) - (Number(it.discount) || 0)),
-                    0,
-                )
-                const disc = q.discountType === "percentage" ? sub * ((Number(q.discount) || 0) / 100) : Number(q.discount) || 0
-                const after = Math.max(0, sub - disc)
-                const total = Math.max(0, after + after * ((Number(q.tax) || 0) / 100) + (Number(q.shipping) || 0))
+                const { grandTotal } = calcCisQuotationGrandTotal(q)
                 return {
                     id: q.id,
                     quotationNumber: q.quotationNumber ?? `QT-${q.id}`,
@@ -300,7 +295,7 @@ export const GET = cisRoute(async (user, url) => {
                     status: q.status ?? "draft",
                     currency: q.currency ?? "IDR",
                     quotationDate: toIsoDate(q.quotationDate),
-                    grandTotal: total,
+                    grandTotal,
                     detailUrl: `${APP_ORIGIN}/dashboard/quotations/${q.id}`,
                 }
             }),
@@ -310,35 +305,84 @@ export const GET = cisRoute(async (user, url) => {
     // List mode
     const q = url.searchParams.get("q")?.trim() ?? ""
     if (q.length > 100) throw new CisError(400, "Kata kunci terlalu panjang")
+    const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "5000", 10)
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 10000) : 5000
+    const sortParam = (url.searchParams.get("sort") ?? "name").trim().toLowerCase()
 
-    const mySoRows = await db
-        .selectDistinct({ customerId: salesOrders.customerId })
-        .from(salesOrders)
-        .where(or(eq(salesOrders.salesPersonId, user.id), eq(salesOrders.createdBy, user.id)))
+    const [mySoRows, customerRows, lastSoDates, lastBillingDates] = await Promise.all([
+        db
+            .selectDistinct({ customerId: salesOrders.customerId })
+            .from(salesOrders)
+            .where(or(eq(salesOrders.salesPersonId, user.id), eq(salesOrders.createdBy, user.id))),
+        db
+            .select({
+                id: customers.id,
+                customerCode: customers.customerCode,
+                name: customers.name,
+                contactName: customers.contactName,
+                businessCategory: customers.businessCategory,
+            })
+            .from(customers)
+            .where(q ? or(ilike(customers.name, `%${q}%`), ilike(customers.customerCode, `%${q}%`)) : undefined)
+            .orderBy(asc(customers.name))
+            .limit(limit),
+        db
+            .select({
+                customerId: salesOrders.customerId,
+                lastDate: sql<string | null>`MAX(${salesOrders.salesDate})::date::text`,
+            })
+            .from(salesOrders)
+            .groupBy(salesOrders.customerId),
+        db
+            .select({
+                customerCode: salesRevenueSap.customer,
+                lastDate: sql<string | null>`MAX(${salesRevenueSap.billingDate})::text`,
+            })
+            .from(salesRevenueSap)
+            .groupBy(salesRevenueSap.customer),
+    ])
 
     const myCustomerIds = new Set(mySoRows.map((r) => r.customerId))
+    const soDateById = new Map<number, string>()
+    for (const r of lastSoDates) {
+        if (r.customerId && r.lastDate) soDateById.set(r.customerId, r.lastDate.slice(0, 10))
+    }
+    const billDateByCode = new Map<string, string>()
+    for (const r of lastBillingDates) {
+        const code = (r.customerCode ?? "").trim().toUpperCase()
+        if (code && r.lastDate) billDateByCode.set(code, r.lastDate.slice(0, 10))
+    }
 
-    const customerRows = await db
-        .select({
-            id: customers.id,
-            customerCode: customers.customerCode,
-            name: customers.name,
-            contactName: customers.contactName,
-            businessCategory: customers.businessCategory,
+    const cutoff = new Date()
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 5)
+    const cutoffIso = cutoff.toISOString().slice(0, 10)
+
+    const items = customerRows.map((c) => {
+        const dSo = soDateById.get(c.id) ?? null
+        const dBill = billDateByCode.get((c.customerCode ?? "").trim().toUpperCase()) ?? null
+        const lastOrderDate = dSo && dBill ? (dSo > dBill ? dSo : dBill) : dSo ?? dBill
+        const active5y = lastOrderDate ? lastOrderDate >= cutoffIso : false
+        return {
+            id: c.id,
+            customerCode: c.customerCode,
+            name: c.name,
+            contactName: c.contactName ?? "",
+            businessCategory: c.businessCategory ?? "",
+            isMine: myCustomerIds.has(c.id),
+            lastOrderDate,
+            active5y,
+        }
+    })
+
+    if (sortParam === "active5y" || sortParam === "active") {
+        items.sort((a, b) => {
+            if (a.active5y !== b.active5y) return a.active5y ? -1 : 1
+            if (a.lastOrderDate && b.lastOrderDate && a.lastOrderDate !== b.lastOrderDate) {
+                return b.lastOrderDate.localeCompare(a.lastOrderDate)
+            }
+            return a.name.localeCompare(b.name, "id", { sensitivity: "base" })
         })
-        .from(customers)
-        .where(q ? or(ilike(customers.name, `%${q}%`), ilike(customers.customerCode, `%${q}%`)) : undefined)
-        .orderBy(asc(customers.name))
-        .limit(500)
-
-    const items = customerRows.map((c) => ({
-        id: c.id,
-        customerCode: c.customerCode,
-        name: c.name,
-        contactName: c.contactName ?? "",
-        businessCategory: c.businessCategory ?? "",
-        isMine: myCustomerIds.has(c.id),
-    }))
+    }
 
     return {
         items,
