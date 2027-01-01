@@ -1,6 +1,7 @@
 import { readFile } from "fs/promises";
 import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/api-auth";
+import { verifyCisUploadSignature } from "@/lib/cis/service-token";
 import { extractUploadFilename } from "@/lib/upload-url";
 import { findExistingUploadFilePath, getUploadContentType, getUploadReadDirs, readManagedUpload } from "@/lib/upload-storage";
 
@@ -105,7 +106,10 @@ export async function GET(
         lower.startsWith("rfid-") ||
         lower.includes("_damage_");
 
-    if (!isPublic) {
+    const url = new URL(request.url);
+    const hasValidCisSig = verifyCisUploadSignature(filename, url.searchParams.get("sig"));
+
+    if (!isPublic && !hasValidCisSig) {
         const session = await requireApiSession(request.headers);
         if (!session) {
             return new NextResponse("Unauthorized", { status: 401 });

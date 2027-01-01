@@ -6,7 +6,7 @@ import { db } from "@/db"
 import { instagramImageHistory } from "@/db/schema/instagram-history"
 import { CisError, cisRoute } from "@/lib/cis/handler"
 import { findCisUser, type CisUser } from "@/lib/cis/identity"
-import { cisSecret, verifyCisToken } from "@/lib/cis/service-token"
+import { cisSecret, signCisUploadUrl, verifyCisToken } from "@/lib/cis/service-token"
 import {
     composeInstagramImage,
     getInstagramComposeSize,
@@ -50,8 +50,9 @@ type HistoryRow = typeof instagramImageHistory.$inferSelect
 function toAbsoluteUrl(url: string | null | undefined): string {
     const raw = (url ?? "").trim()
     if (!raw) return ""
-    if (/^https?:\/\//i.test(raw) || raw.startsWith("data:image/")) return raw
-    return `${APP_ORIGIN}${raw.startsWith("/") ? "" : "/"}${raw}`
+    if (raw.startsWith("data:image/")) return raw
+    const abs = /^https?:\/\//i.test(raw) ? raw : `${APP_ORIGIN}${raw.startsWith("/") ? "" : "/"}${raw}`
+    return signCisUploadUrl(abs)
 }
 
 function serializeHistory(row: HistoryRow) {
@@ -207,7 +208,7 @@ export async function POST(request: Request) {
             const optMeta = await sharp(optimized).metadata()
             return Response.json({
                 success: true,
-                url: saved.url,
+                url: toAbsoluteUrl(saved.url),
                 filename: saved.filename,
                 contentType: "image/png",
                 width: optMeta.width || meta.width,
