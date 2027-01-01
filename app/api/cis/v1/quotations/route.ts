@@ -1,10 +1,12 @@
-import { asc, desc, eq } from "drizzle-orm"
+import { and, asc, desc, eq, gte, lt } from "drizzle-orm"
+import { getSetting } from "@/app/actions/settings"
 import { db } from "@/db"
 import { customers, products, quotationItems, quotations } from "@/db/schema"
 import { findCisUser } from "@/lib/cis/identity"
 import { CisError, cisRoute, requirePermission } from "@/lib/cis/handler"
 import { calcCisQuotationGrandTotal, normalizeCisHeaderTaxForStorage, toCisNum } from "@/lib/cis/quotation-math"
 import { cisSecret, verifyCisToken } from "@/lib/cis/service-token"
+import { DEFAULT_QUOTATION_TERMS, normalizeQuotationText } from "@/lib/quotation-text"
 import { checkPermission } from "@/lib/rbac"
 
 export const dynamic = "force-dynamic"
@@ -13,6 +15,12 @@ const APP_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparata
 
 function toNum(v: unknown): number {
     return toCisNum(v)
+}
+
+function parsePositiveRate(raw: string | null | undefined): number | null {
+    if (!raw) return null
+    const parsed = Number.parseFloat(raw.replace(/,/g, "").trim())
+    return Number.isFinite(parsed) && parsed >= 1_000 && parsed <= 200_000 ? parsed : null
 }
 
 function toIsoDate(value: Date | string | null | undefined): string | null {
@@ -34,11 +42,29 @@ function makeQuotationNumber(): string {
 /**
  * List quotations + lookup options (customers, products with costSap for margin check).
  */
-export const GET = cisRoute(async (user) => {
+export const GET = cisRoute(async (user, url) => {
     await requirePermission(user, "quotations")
 
-    const [qtRows, customerRows, productRows] = await Promise.all([
+    const customerIdParam = url.searchParams.get("customerId")?.trim()
+    const customerId = customerIdParam ? Number.parseInt(customerIdParam, 10) : NaN
+    const yearParam = url.searchParams.get("year")?.trim()
+    const year = yearParam && /^\d{4}$/.test(yearParam) ? Number.parseInt(yearParam, 10) : NaN
+    const salesFilter = (url.searchParams.get("sales") ?? "").trim().toLowerCase()
+    const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "500", 10)
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 1000) : 500
+
+    const filters = []
+    if (Number.isInteger(customerId) && customerId > 0) {
+        filters.push(eq(quotations.customerId, customerId))
+    }
+    if (Number.isInteger(year) && year >= 2000 && year <= 2100) {
+        filters.push(gte(quotations.quotationDate, new Date(Date.UTC(year, 0, 1))))
+        filters.push(lt(quotations.quotationDate, new Date(Date.UTC(year + 1, 0, 1))))
+    }
+
+    const [qtRows, customerRows, productRows, manualUsdRateRaw] = await Promise.all([
         db.query.quotations.findMany({
+            where: filters.length > 0 ? and(...filters) : undefined,
             with: {
                 customer: { columns: { name: true } },
                 salesPerson: { columns: { name: true, email: true } },
@@ -57,7 +83,7 @@ export const GET = cisRoute(async (user) => {
                 },
             },
             orderBy: [desc(quotations.quotationDate), desc(quotations.id)],
-            limit: 200,
+            limit,
         }),
         db
             .select({ id: customers.id, name: customers.name, address: customers.address1 })
@@ -77,10 +103,13 @@ export const GET = cisRoute(async (user) => {
             })
             .from(products)
             .orderBy(asc(products.materialNumber), asc(products.sloc)),
+        getSetting("manual_usd_rate"),
     ])
 
-    const list = qtRows.map((q) => {
-        const { grandTotal } = calcCisQuotationGrandTotal(q)
+    const exchangeRate = parsePositiveRate(manualUsdRateRaw)
+
+    const mapped = qtRows.map((q) => {
+        const totals = calcCisQuotationGrandTotal(q)
         return {
             id: q.id,
             quotationNumber: q.quotationNumber ?? `QT-${q.id}`,
@@ -88,12 +117,25 @@ export const GET = cisRoute(async (user) => {
             customerName: q.customer?.name ?? "-",
             salesName: q.salesPerson?.name || q.salesPerson?.email || "",
             subject: q.subject ?? "",
+            attn: q.attn ?? "",
+            address: q.address ?? "",
+            paymentTerms: q.paymentTerms ?? "",
+            notes: q.notes ?? "",
+            termsConditions: normalizeQuotationText(q.termsConditions) ?? "",
             status: q.status ?? "draft",
             currency: q.currency ?? "IDR",
+            discountType: q.discountType ?? "fixed",
+            discount: toNum(q.discount),
+            tax: toNum(q.tax),
+            shipping: toNum(q.shipping),
+            subtotal: totals.subtotal,
+            discountAmount: totals.discountAmount,
+            taxAmount: totals.taxAmount,
+            shippingAmount: totals.shippingAmount,
             quotationDate: toIsoDate(q.quotationDate),
             validUntil: toIsoDate(q.validUntil),
             itemCount: q.items.length,
-            grandTotal,
+            grandTotal: totals.grandTotal,
             items: q.items.map((it) => ({
                 productId: it.productId ?? null,
                 materialNumber: it.product?.materialNumber ?? "",
@@ -106,6 +148,10 @@ export const GET = cisRoute(async (user) => {
             detailUrl: `${APP_ORIGIN}/dashboard/quotations/${q.id}`,
         }
     })
+
+    const list = salesFilter
+        ? mapped.filter((q) => q.salesName.toLowerCase().includes(salesFilter))
+        : mapped
 
     const descByMaterial = new Map<string, string>()
     for (const p of productRows) {
@@ -125,9 +171,13 @@ export const GET = cisRoute(async (user) => {
             brand: p.brand ?? "",
             category: p.category ?? "",
             cost: toNum(p.costSap),
+            costCurrency: "USD",
             sloc: p.sloc ?? "",
             slocDescription: p.slocDescription ?? "",
         })),
+        exchangeRate,
+        defaultNotes: DEFAULT_QUOTATION_TERMS,
+        defaultTerms: DEFAULT_QUOTATION_TERMS,
         currentUser: { id: user.id, name: user.name, email: user.email, role: user.role },
         updatedAt: new Date().toISOString(),
     }
@@ -150,6 +200,7 @@ type CreateQuotationBody = {
     validUntil?: string | null
     paymentTerms?: string
     notes?: string
+    termsConditions?: string
     discountType?: "fixed" | "percentage"
     discount?: number
     tax?: number
@@ -202,6 +253,9 @@ export async function POST(request: Request) {
             throw new CisError(400, "Diskon persentase tidak boleh lebih dari 100%")
         }
 
+        const quoteCurrency = (body.currency ?? "IDR").trim().toUpperCase()
+        const manualUsdRate = parsePositiveRate(await getSetting("manual_usd_rate"))
+
         let subtotal = 0
         const validatedItems: Array<{
             productId: number | null
@@ -239,9 +293,10 @@ export async function POST(request: Request) {
                     .limit(1)
                 if (prod) {
                     if (!descText) descText = `${prod.materialNumber} - ${prod.materialDescription ?? ""}`.trim()
-                    const cost = toNum(prod.costSap)
+                    const costUsd = toNum(prod.costSap)
+                    const comparableCost = quoteCurrency === "IDR" && manualUsdRate ? costUsd * manualUsdRate : costUsd
                     const effectivePrice = (gross - discount) / qty
-                    if (cost > 0 && effectivePrice < cost) {
+                    if (comparableCost > 0 && effectivePrice < comparableCost) {
                         throw new CisError(400, `Baris ${idx + 1} (${prod.materialNumber}): margin negatif! Harga bersih di bawah modal.`)
                     }
                 }
@@ -267,6 +322,9 @@ export async function POST(request: Request) {
         const quotationNumber = makeQuotationNumber()
         const validUntilDate = body.validUntil ? new Date(body.validUntil) : null
         const validUntil = validUntilDate && !Number.isNaN(validUntilDate.getTime()) ? validUntilDate : null
+        const normalizedNotes = (body.notes ?? "").trim() || null
+        const normalizedTerms =
+            normalizeQuotationText((body.termsConditions ?? body.notes ?? "").trim()) || DEFAULT_QUOTATION_TERMS
 
         const created = await db.transaction(async (tx) => {
             const [inserted] = await tx
@@ -279,8 +337,9 @@ export async function POST(request: Request) {
                     subject: (body.subject ?? "").trim() || null,
                     attn: (body.attn ?? "").trim() || null,
                     paymentTerms: (body.paymentTerms ?? "").trim() || null,
-                    notes: (body.notes ?? "").trim() || null,
-                    currency: (body.currency ?? "IDR").trim().toUpperCase(),
+                    termsConditions: normalizedTerms,
+                    notes: normalizedNotes,
+                    currency: quoteCurrency,
                     discountType,
                     discount: headerDiscount.toFixed(2),
                     tax: storedTax.toFixed(2),
