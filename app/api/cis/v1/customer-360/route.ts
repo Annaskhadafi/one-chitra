@@ -1,4 +1,4 @@
-import { asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, ilike, inArray, notIlike, or, sql } from "drizzle-orm"
 import { db } from "@/db"
 import { customers, deliveries, quotations, salesOrders, stockLevels } from "@/db/schema"
 import { salesRevenueSap } from "@/db/schema/sap"
@@ -8,6 +8,170 @@ import { calcCisQuotationGrandTotal } from "@/lib/cis/quotation-math"
 export const dynamic = "force-dynamic"
 
 const APP_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || "https://one.chitraparatama.com").replace(/\/+$/, "")
+
+const SEGMENT_DESCRIPTIONS: Record<string, string> = {
+    Champions: "Pelanggan terbaik, aktif, sering belanja, dan nilai transaksinya tinggi.",
+    "Loyal Customers": "Pelanggan setia yang rutin bertransaksi dan layak dijaga retensinya.",
+    "New Customer": "Pelanggan baru yang mulai bertransaksi di periode analisis.",
+    "Potential Loyalists": "Pelanggan yang menunjukkan potensi untuk menjadi pelanggan setia.",
+    "Recent Customers": "Pelanggan yang baru bertransaksi dan perlu diarahkan ke repeat order.",
+    "At Risk": "Pelanggan bernilai baik yang mulai lama tidak bertransaksi.",
+    Hibernating: "Pelanggan lama dengan aktivitas rendah yang mulai tertidur.",
+    Lost: "Pelanggan yang sangat lama tidak bertransaksi dan perlu reaktivasi khusus.",
+    "Needs Attention": "Pelanggan menengah yang perlu disentuh agar tidak turun kualitasnya.",
+}
+
+type SegmentEntry = {
+    segment: string
+    description: string
+    r: number
+    f: number
+    m: number
+    recency: number
+    frequency: number
+    monetary: number
+    windowStart: string
+    windowEnd: string
+}
+
+function normalizeSegmentKey(raw: string | null | undefined): string {
+    return String(raw ?? "")
+        .trim()
+        .replace(/^(PT|CV|UD)(?=[A-Z][a-zA-Z])/g, "$1 ")
+        .toLowerCase()
+        .replace(/\b(pt|cv|ud|tbk|persero)\b\.?/g, " ")
+        .replace(/[^a-z0-9]/g, "")
+}
+
+function scoreRfmValue(value: number, allValues: number[], reverse = false): number {
+    const sorted = [...new Set(allValues)].sort((a, b) => a - b)
+    if (sorted.length === 0) return 1
+    const idx = sorted.findIndex((v) => v >= value)
+    const score = Math.min(5, Math.max(1, Math.ceil(((idx + 1) / sorted.length) * 5)))
+    return reverse ? 6 - score : score
+}
+
+let segmentCache: { fetchedAt: number; byCompactName: Map<string, SegmentEntry> } | null = null
+const SEGMENT_CACHE_TTL_MS = 10 * 60 * 1000
+
+async function loadCustomerSegmentationMap(): Promise<Map<string, SegmentEntry>> {
+    if (segmentCache && Date.now() - segmentCache.fetchedAt < SEGMENT_CACHE_TTL_MS) {
+        return segmentCache.byCompactName
+    }
+
+    const baseWhere = and(
+        sql`${salesRevenueSap.customerName} IS NOT NULL`,
+        notIlike(salesRevenueSap.customerName, "%Chitra Paratama Singapore Branch%"),
+        sql`UPPER(TRIM(${salesRevenueSap.customerName})) <> 'TRANSITYRE B.V'`,
+    )
+
+    const [maxDateRow] = await db
+        .select({ max_date: sql<string | null>`MAX(${salesRevenueSap.billingDate})::text` })
+        .from(salesRevenueSap)
+        .where(baseWhere)
+
+    const latestBillingDate = maxDateRow?.max_date ? new Date(maxDateRow.max_date) : new Date()
+    const windowEnd = latestBillingDate.toISOString().slice(0, 10)
+    const startBase = new Date(latestBillingDate)
+    startBase.setMonth(startBase.getMonth() - 11)
+    startBase.setDate(1)
+    const windowStart = startBase.toISOString().slice(0, 10)
+
+    const gfSub = db
+        .select({
+            customer_name: salesRevenueSap.customerName,
+            global_first_purchase: sql<string>`MIN(${salesRevenueSap.billingDate})`.as("global_first_purchase"),
+        })
+        .from(salesRevenueSap)
+        .where(baseWhere)
+        .groupBy(salesRevenueSap.customerName)
+        .as("gf")
+
+    const rawRows = await db
+        .select({
+            customer_name: salesRevenueSap.customerName,
+            last_date: sql<string>`MAX(${salesRevenueSap.billingDate})`,
+            frequency: sql<number>`COUNT(*)::int`,
+            monetary: sql<number>`SUM(COALESCE(${salesRevenueSap.revenueInDocCurr}, 0))`,
+            global_first_purchase: gfSub.global_first_purchase,
+        })
+        .from(salesRevenueSap)
+        .innerJoin(gfSub, sql`${salesRevenueSap.customerName} = ${gfSub.customer_name}`)
+        .where(and(baseWhere, sql`${salesRevenueSap.billingDate} BETWEEN ${windowStart} AND ${windowEnd}`))
+        .groupBy(salesRevenueSap.customerName, gfSub.global_first_purchase)
+
+    const startObj = new Date(windowStart)
+    const endObj = new Date(windowEnd)
+    const baseList = rawRows.map((item) => {
+        const lastDate = new Date(item.last_date)
+        return {
+            customerName: item.customer_name || "",
+            lastDate,
+            frequency: Number(item.frequency) || 0,
+            monetary: Number(item.monetary) || 0,
+            globalFirstDate: new Date(item.global_first_purchase),
+            recency: Math.max(0, Math.floor((endObj.getTime() - lastDate.getTime()) / 86_400_000)),
+        }
+    })
+
+    const recencies = baseList.map((i) => i.recency)
+    const frequencies = baseList.map((i) => i.frequency)
+    const monetaries = baseList.map((i) => i.monetary)
+
+    const byCompactName = new Map<string, SegmentEntry>()
+    for (const item of baseList) {
+        const r = scoreRfmValue(item.recency, recencies, true)
+        const f = scoreRfmValue(item.frequency, frequencies)
+        const m = scoreRfmValue(item.monetary, monetaries)
+
+        let segment = "Needs Attention"
+        const isFirstInRange = item.globalFirstDate >= startObj && item.globalFirstDate <= endObj
+        if (isFirstInRange) segment = "New Customer"
+        else if (r >= 4 && f >= 4 && m >= 4) segment = "Champions"
+        else if (r >= 3 && f >= 3) segment = "Loyal Customers"
+        else if (r >= 4 && f <= 2) segment = "Recent Customers"
+        else if (r <= 2 && f >= 4) segment = "At Risk"
+        else if (r <= 1) segment = "Lost"
+        else if (r <= 2) segment = "Hibernating"
+        else if (r >= 3 && m >= 3) segment = "Potential Loyalists"
+
+        const key = normalizeSegmentKey(item.customerName)
+        if (!key) continue
+        const prev = byCompactName.get(key)
+        if (!prev || item.monetary > prev.monetary) {
+            byCompactName.set(key, {
+                segment,
+                description: SEGMENT_DESCRIPTIONS[segment] ?? "",
+                r,
+                f,
+                m,
+                recency: item.recency,
+                frequency: item.frequency,
+                monetary: item.monetary,
+                windowStart,
+                windowEnd,
+            })
+        }
+    }
+
+    segmentCache = { fetchedAt: Date.now(), byCompactName }
+    return byCompactName
+}
+
+function findSegmentForCustomer(segMap: Map<string, SegmentEntry>, name: string): SegmentEntry | null {
+    const key = normalizeSegmentKey(name)
+    if (!key) return null
+    const exact = segMap.get(key)
+    if (exact) return exact
+    if (key.length >= 6) {
+        for (const [segKey, entry] of segMap) {
+            if (segKey.length >= 6 && (segKey.includes(key) || key.includes(segKey))) {
+                return entry
+            }
+        }
+    }
+    return null
+}
 
 function toIsoDate(value: Date | string | null | undefined): string | null {
     if (!value) return null
@@ -69,7 +233,7 @@ export const GET = cisRoute(async (user, url) => {
             END
         `
 
-        const [soRows, qtRows, revRows, revByYearRows, revByGroupRows, lastProductsRows] = await Promise.all([
+        const [soRows, qtRows, revRows, revByYearRows, revByGroupRows, lastProductsRows, segMap] = await Promise.all([
             db.query.salesOrders.findMany({
                 where: eq(salesOrders.customerId, customerId),
                 with: {
@@ -129,7 +293,9 @@ export const GET = cisRoute(async (user, url) => {
                 .where(custWhere)
                 .orderBy(desc(salesRevenueSap.billingDate), desc(salesRevenueSap.salesRevId))
                 .limit(70),
+            loadCustomerSegmentationMap().catch(() => new Map<string, SegmentEntry>()),
         ])
+        const segmentation = findSegmentForCustomer(segMap, customer.name)
 
         // Build outstanding (unshipped) deliveries for this customer's SOs
         const soIds = soRows.map((s) => s.id)
@@ -240,7 +406,7 @@ export const GET = cisRoute(async (user, url) => {
                 quotationCount: qtRows.length,
                 lastOrderDate,
                 daysSinceLastOrder,
-                healthStatus:
+                    healthStatus:
                     daysSinceLastOrder === null
                         ? "new"
                         : daysSinceLastOrder <= 45
@@ -249,6 +415,7 @@ export const GET = cisRoute(async (user, url) => {
                             ? "warm"
                             : "at_risk",
             },
+            segmentation,
             revenueByYear: revByYearRows
                 .filter((r) => r.year)
                 .map((r) => ({
@@ -309,7 +476,7 @@ export const GET = cisRoute(async (user, url) => {
     const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 10000) : 5000
     const sortParam = (url.searchParams.get("sort") ?? "name").trim().toLowerCase()
 
-    const [mySoRows, customerRows, lastSoDates, lastBillingDates] = await Promise.all([
+    const [mySoRows, customerRows, lastSoDates, lastBillingDates, segMap] = await Promise.all([
         db
             .selectDistinct({ customerId: salesOrders.customerId })
             .from(salesOrders)
@@ -340,6 +507,7 @@ export const GET = cisRoute(async (user, url) => {
             })
             .from(salesRevenueSap)
             .groupBy(salesRevenueSap.customer),
+        loadCustomerSegmentationMap().catch(() => new Map<string, SegmentEntry>()),
     ])
 
     const myCustomerIds = new Set(mySoRows.map((r) => r.customerId))
@@ -362,6 +530,7 @@ export const GET = cisRoute(async (user, url) => {
         const dBill = billDateByCode.get((c.customerCode ?? "").trim().toUpperCase()) ?? null
         const lastOrderDate = dSo && dBill ? (dSo > dBill ? dSo : dBill) : dSo ?? dBill
         const active5y = lastOrderDate ? lastOrderDate >= cutoffIso : false
+        const seg = findSegmentForCustomer(segMap, c.name)
         return {
             id: c.id,
             customerCode: c.customerCode,
@@ -371,6 +540,10 @@ export const GET = cisRoute(async (user, url) => {
             isMine: myCustomerIds.has(c.id),
             lastOrderDate,
             active5y,
+            segment: seg?.segment ?? null,
+            rfm: seg
+                ? { r: seg.r, f: seg.f, m: seg.m, recency: seg.recency, frequency: seg.frequency, monetary: seg.monetary }
+                : null,
         }
     })
 
